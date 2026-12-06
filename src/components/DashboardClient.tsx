@@ -21,6 +21,7 @@ import { QuickAddModal } from "@/components/QuickAddModal";
 import { ShareListModal } from "@/components/ShareListModal";
 import { useToast } from "@/components/ToastProvider";
 import { getAccentMeta, getOccasionLabel } from "@/components/ui-constants";
+import { formatGroupSubtotal } from "@/lib/item-grouping";
 import type { User, Wishlist, WishlistSummary } from "@/lib/types";
 
 interface DashboardClientProps {
@@ -50,12 +51,26 @@ export function DashboardClient({
         next[idx] = { ...next[idx], ...saved };
         return next;
       }
-      return [{ ...saved, itemCount: 0, previewImages: [] }, ...prev];
+      return [
+        {
+          ...saved,
+          itemCount: 0,
+          totalCents: null,
+          totalCurrency: null,
+          previewImages: [],
+        },
+        ...prev,
+      ];
     });
   };
 
   const handleItemSaved = (
-    item: { imageUrl: string },
+    item: {
+      imageUrl: string;
+      priceCents?: number | null;
+      currency?: string;
+      quantity?: number;
+    },
     listId: string
   ) => {
     setOwnedLists((prev) =>
@@ -65,9 +80,32 @@ export function DashboardClient({
           item.imageUrl && l.previewImages.length < 4
             ? [item.imageUrl, ...l.previewImages]
             : l.previewImages;
+
+        let nextTotalCents = l.totalCents;
+        let nextTotalCurrency = l.totalCurrency;
+        if (item.priceCents !== undefined && item.priceCents !== null) {
+          const qty =
+            item.quantity && Number.isFinite(item.quantity) && item.quantity > 0
+              ? Math.floor(item.quantity)
+              : 1;
+          const added = item.priceCents * qty;
+          const itemCur = (item.currency || "USD").toUpperCase();
+          if (l.itemCount === 0) {
+            nextTotalCents = added;
+            nextTotalCurrency = itemCur;
+          } else if (l.totalCurrency === itemCur && l.totalCents !== null) {
+            nextTotalCents = l.totalCents + added;
+          } else if (l.totalCurrency !== null && l.totalCurrency !== itemCur) {
+            nextTotalCents = null;
+            nextTotalCurrency = null;
+          }
+        }
+
         return {
           ...l,
           itemCount: l.itemCount + 1,
+          totalCents: nextTotalCents,
+          totalCurrency: nextTotalCurrency,
           previewImages: previews,
         };
       })
@@ -170,6 +208,10 @@ export function DashboardClient({
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {ownedLists.map((list) => {
                 const accent = getAccentMeta(list.accentColor);
+                const formattedTotal = formatGroupSubtotal(
+                  list.totalCents,
+                  list.totalCurrency
+                );
                 return (
                   <article
                     key={list.id}
@@ -228,6 +270,11 @@ export function DashboardClient({
                               {list.itemCount}{" "}
                               {list.itemCount === 1 ? "item" : "items"}
                             </span>
+                            {formattedTotal && (
+                              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-semibold text-fg">
+                                {formattedTotal}
+                              </span>
+                            )}
                             {list.eventDate && (
                               <span className="inline-flex items-center gap-1">
                                 <Calendar className="h-3 w-3" />
@@ -312,6 +359,10 @@ export function DashboardClient({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {savedLists.map((list) => {
                 const accent = getAccentMeta(list.accentColor);
+                const formattedTotal = formatGroupSubtotal(
+                  list.totalCents,
+                  list.totalCurrency
+                );
                 return (
                   <article
                     key={list.id}
@@ -330,11 +381,19 @@ export function DashboardClient({
                             By {list.owner?.displayName} (@{list.owner?.username})
                           </p>
                         </div>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${accent.badgeClass}`}
-                        >
-                          {list.itemCount} items
-                        </span>
+                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${accent.badgeClass}`}
+                          >
+                            {list.itemCount}{" "}
+                            {list.itemCount === 1 ? "item" : "items"}
+                          </span>
+                          {formattedTotal && (
+                            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-semibold text-fg">
+                              {formattedTotal}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       {list.description && (
                         <p className="line-clamp-2 whitespace-pre-wrap text-xs text-muted">

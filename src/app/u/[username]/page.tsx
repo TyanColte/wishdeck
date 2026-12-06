@@ -4,6 +4,7 @@ import { Calendar, ExternalLink, Gift } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { getAccentMeta, getOccasionLabel } from "@/components/ui-constants";
 import { getCurrentUser } from "@/lib/auth";
+import { formatGroupSubtotal } from "@/lib/item-grouping";
 import { getPublicListsForUsername } from "@/lib/wishlist-service";
 
 export const dynamic = "force-dynamic";
@@ -52,6 +53,10 @@ export default async function PublicProfilePage({
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {data.lists.map((list) => {
               const accent = getAccentMeta(list.accentColor);
+              const formattedTotal = formatGroupSubtotal(
+                list.totalCents,
+                list.totalCurrency
+              );
               return (
                 <article
                   key={list.id}
@@ -69,8 +74,14 @@ export default async function PublicProfilePage({
                           {getOccasionLabel(list.occasion)}
                         </span>
                         <span className="text-muted">
-                          {list.itemCount} items
+                          {list.itemCount}{" "}
+                          {list.itemCount === 1 ? "item" : "items"}
                         </span>
+                        {formattedTotal && (
+                          <span className="rounded-full bg-surface-2 px-2 py-0.5 font-semibold text-fg">
+                            {formattedTotal}
+                          </span>
+                        )}
                         {list.eventDate && (
                           <span className="inline-flex items-center gap-1 text-muted">
                             <Calendar className="h-3 w-3" />

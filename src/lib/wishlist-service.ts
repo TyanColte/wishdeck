@@ -176,16 +176,40 @@ function attachPreviewData(rows: Array<ListRow & {
 
   const countRows = db
     .prepare(
-      `SELECT list_id, COUNT(*) AS cnt
+      `SELECT list_id,
+              COUNT(*) AS cnt,
+              SUM(CASE WHEN price_cents IS NOT NULL THEN price_cents * MAX(quantity, 1) ELSE 0 END) AS total_cents,
+              COUNT(price_cents) AS priced_cnt,
+              COUNT(DISTINCT CASE WHEN price_cents IS NOT NULL THEN UPPER(COALESCE(NULLIF(currency, ''), 'USD')) END) AS currency_cnt,
+              MIN(CASE WHEN price_cents IS NOT NULL THEN UPPER(COALESCE(NULLIF(currency, ''), 'USD')) END) AS single_currency
        FROM items
        WHERE list_id IN (${placeholders})
        GROUP BY list_id`
     )
-    .all(...listIds) as Array<{ list_id: string; cnt: number }>;
+    .all(...listIds) as Array<{
+    list_id: string;
+    cnt: number;
+    total_cents: number | null;
+    priced_cnt: number;
+    currency_cnt: number;
+    single_currency: string | null;
+  }>;
 
-  const countMap = new Map<string, number>();
+  const statsMap = new Map<
+    string,
+    { count: number; totalCents: number | null; totalCurrency: string | null }
+  >();
   for (const r of countRows) {
-    countMap.set(r.list_id, r.cnt);
+    const hasSingleCurrencyTotal =
+      r.priced_cnt > 0 &&
+      r.currency_cnt === 1 &&
+      r.total_cents !== null &&
+      r.single_currency !== null;
+    statsMap.set(r.list_id, {
+      count: r.cnt,
+      totalCents: hasSingleCurrencyTotal ? r.total_cents : null,
+      totalCurrency: hasSingleCurrencyTotal ? r.single_currency : null,
+    });
   }
 
   const previewRows = db
@@ -210,9 +234,12 @@ function attachPreviewData(rows: Array<ListRow & {
   }
 
   return rows.map((row) => {
+    const stats = statsMap.get(row.id);
     const summary: WishlistSummary = {
       ...mapListRow(row),
-      itemCount: countMap.get(row.id) ?? 0,
+      itemCount: stats?.count ?? 0,
+      totalCents: stats?.totalCents ?? null,
+      totalCurrency: stats?.totalCurrency ?? null,
       previewImages: previewMap.get(row.id) ?? [],
     };
     if (row.owner_username && row.owner_display_name) {

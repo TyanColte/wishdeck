@@ -97,6 +97,8 @@ export interface ListOption {
 
 export interface WishlistSummary extends Wishlist {
   itemCount: number;
+  totalCents: number | null;
+  totalCurrency: string | null;
   previewImages: string[];
   owner?: PublicUser;
   savedAt?: string;

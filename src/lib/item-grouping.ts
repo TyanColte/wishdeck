@@ -8,6 +8,12 @@ export interface ShopGroup<T> {
   currency: string | null;
 }
 
+export interface ListTotalSummary {
+  totalCents: number | null;
+  currency: string | null;
+  pricedCount: number;
+}
+
 export interface GroupableItem {
   storeName: string;
   url: string;
@@ -67,6 +73,37 @@ export function formatGroupSubtotal(
   return `${symbol}${(totalCents / 100).toFixed(2)}`;
 }
 
+export function computeItemsTotal<
+  T extends Pick<GroupableItem, "priceCents" | "currency" | "quantity">,
+>(items: T[]): ListTotalSummary {
+  let totalCents = 0;
+  let pricedCount = 0;
+  const currencies = new Set<string>();
+
+  for (const item of items) {
+    if (item.priceCents !== null && Number.isFinite(item.priceCents)) {
+      const qty =
+        Number.isFinite(item.quantity) && item.quantity > 0
+          ? Math.floor(item.quantity)
+          : 1;
+      pricedCount++;
+      totalCents += item.priceCents * qty;
+      currencies.add((item.currency || "USD").toUpperCase());
+    }
+  }
+
+  const currency =
+    pricedCount > 0 && currencies.size === 1
+      ? Array.from(currencies)[0]
+      : null;
+
+  return {
+    totalCents: currency ? totalCents : null,
+    currency,
+    pricedCount,
+  };
+}
+
 export function groupItemsByShop<T extends GroupableItem>(
   items: T[]
 ): ShopGroup<T>[] {
@@ -76,9 +113,6 @@ export function groupItemsByShop<T extends GroupableItem>(
       key: string;
       label: string;
       items: T[];
-      totalCents: number;
-      hasPriced: boolean;
-      currencies: Set<string>;
     }
   >();
 
@@ -91,38 +125,22 @@ export function groupItemsByShop<T extends GroupableItem>(
         key,
         label,
         items: [],
-        totalCents: 0,
-        hasPriced: false,
-        currencies: new Set<string>(),
       };
       buckets.set(key, bucket);
     }
 
     bucket.items.push(item);
-
-    if (item.priceCents !== null && Number.isFinite(item.priceCents)) {
-      const qty =
-        Number.isFinite(item.quantity) && item.quantity > 0
-          ? Math.floor(item.quantity)
-          : 1;
-      bucket.hasPriced = true;
-      bucket.totalCents += item.priceCents * qty;
-      bucket.currencies.add((item.currency || "USD").toUpperCase());
-    }
   }
 
   const groups: ShopGroup<T>[] = [];
   for (const bucket of buckets.values()) {
-    const currency =
-      bucket.hasPriced && bucket.currencies.size === 1
-        ? Array.from(bucket.currencies)[0]
-        : null;
+    const summary = computeItemsTotal(bucket.items);
     groups.push({
       key: bucket.key,
       label: bucket.label,
       items: bucket.items,
-      totalCents: currency ? bucket.totalCents : null,
-      currency,
+      totalCents: summary.totalCents,
+      currency: summary.currency,
     });
   }
 

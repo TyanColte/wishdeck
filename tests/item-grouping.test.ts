@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeItemsTotal,
   formatGroupSubtotal,
   groupItemsByShop,
   normalizeShopLabel,
@@ -66,5 +67,36 @@ describe("Item grouping by shop", () => {
     expect(formatGroupSubtotal(1250, "CAD")).toBe("CA$12.50");
     expect(formatGroupSubtotal(1250, "AUD")).toBe("A$12.50");
     expect(formatGroupSubtotal(null, "USD")).toBeNull();
+  });
+
+  it("computes list-wide totals across quantities while rejecting mixed currencies", () => {
+    expect(computeItemsTotal([])).toEqual({
+      totalCents: null,
+      currency: null,
+      pricedCount: 0,
+    });
+
+    expect(
+      computeItemsTotal([
+        { priceCents: null, currency: "USD", quantity: 1 },
+        { priceCents: 1250, currency: "cad", quantity: 3 },
+        { priceCents: 500, currency: "CAD", quantity: 1 },
+      ])
+    ).toEqual({
+      totalCents: 4250,
+      currency: "CAD",
+      pricedCount: 2,
+    });
+
+    expect(
+      computeItemsTotal([
+        { priceCents: 1000, currency: "USD", quantity: 1 },
+        { priceCents: 1000, currency: "EUR", quantity: 1 },
+      ])
+    ).toEqual({
+      totalCents: null,
+      currency: null,
+      pricedCount: 2,
+    });
   });
 });

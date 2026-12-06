@@ -6,6 +6,9 @@ import {
   Bookmark,
   BookmarkCheck,
   Calendar,
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ExternalLink,
   Gift,
   LayoutGrid,
@@ -21,7 +24,11 @@ import { ItemListRow } from "@/components/ItemListRow";
 import { Navbar } from "@/components/Navbar";
 import { useToast } from "@/components/ToastProvider";
 import { getAccentMeta, getOccasionLabel } from "@/components/ui-constants";
-import { formatGroupSubtotal, groupItemsByShop } from "@/lib/item-grouping";
+import {
+  computeItemsTotal,
+  formatGroupSubtotal,
+  groupItemsByShop,
+} from "@/lib/item-grouping";
 import type {
   ClaimSummary,
   SerializedItem,
@@ -46,6 +53,9 @@ export function SharedListClient({
   const [filter, setFilter] = useState<FilterTab>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [groupByShop, setGroupByShop] = useState(false);
+  const [collapsedShops, setCollapsedShops] = useState<Set<string>>(
+    () => new Set()
+  );
   const [claimItem, setClaimItem] = useState<SerializedItem | null>(null);
   const [savingList, setSavingList] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -252,6 +262,33 @@ export function SharedListClient({
     [groupByShop, filteredItems]
   );
 
+  const listTotal = useMemo(() => computeItemsTotal(items), [items]);
+  const formattedListTotal = formatGroupSubtotal(
+    listTotal.totalCents,
+    listTotal.currency
+  );
+
+  const allShopsCollapsed =
+    shopGroups.length > 0 &&
+    shopGroups.every((g) => collapsedShops.has(g.key));
+
+  const toggleShopCollapsed = (key: string) => {
+    setCollapsedShops((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleAllShops = () => {
+    if (allShopsCollapsed) {
+      setCollapsedShops(new Set());
+    } else {
+      setCollapsedShops(new Set(shopGroups.map((g) => g.key)));
+    }
+  };
+
   const accent = getAccentMeta(list.accentColor);
   const canClaim =
     !isOwner && !claimsHidden && (Boolean(viewer) || list.allowGuestClaims);
@@ -336,6 +373,11 @@ export function SharedListClient({
                   <UserIcon className="h-3 w-3" />
                   {owner.displayName}
                 </Link>
+                {formattedListTotal && (
+                  <span className="inline-flex items-center rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-semibold text-fg">
+                    Total {formattedListTotal}
+                  </span>
+                )}
               </div>
 
               <h1 className="text-2xl font-bold tracking-tight text-fg sm:text-3xl">
@@ -478,6 +520,29 @@ export function SharedListClient({
                 <span>By Shop</span>
               </button>
 
+              {groupByShop && shopGroups.length > 1 && (
+                <button
+                  type="button"
+                  onClick={toggleAllShops}
+                  aria-expanded={!allShopsCollapsed}
+                  title={
+                    allShopsCollapsed
+                      ? "Expand all shops"
+                      : "Collapse all shops"
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition hover:bg-surface-2"
+                >
+                  {allShopsCollapsed ? (
+                    <ChevronsUpDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronsDownUp className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {allShopsCollapsed ? "Expand All" : "Collapse All"}
+                  </span>
+                </button>
+              )}
+
               <div
                 role="group"
                 aria-label="Layout view"
@@ -535,13 +600,30 @@ export function SharedListClient({
                 group.totalCents,
                 group.currency
               );
+              const isCollapsed = collapsedShops.has(group.key);
               return (
-                <section key={group.key} className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2 border-b border-border/80 pb-2">
-                    <Store className="h-4 w-4 text-accent" />
-                    <h2 className="text-base font-bold text-fg">
+                <details
+                  key={group.key}
+                  open={!isCollapsed}
+                  className="space-y-3"
+                >
+                  <summary
+                    onClick={(e) => {
+                      e.preventDefault();
+                      toggleShopCollapsed(group.key);
+                    }}
+                    className="flex cursor-pointer list-none flex-wrap items-center gap-2 border-b border-border/80 pb-2 select-none [&::-webkit-details-marker]:hidden"
+                  >
+                    <ChevronDown
+                      aria-hidden="true"
+                      className={`h-4 w-4 shrink-0 text-muted transition-transform duration-150 ${
+                        isCollapsed ? "-rotate-90" : "rotate-0"
+                      }`}
+                    />
+                    <Store className="h-4 w-4 shrink-0 text-accent" />
+                    <span className="text-base font-bold text-fg">
                       {group.label}
-                    </h2>
+                    </span>
                     <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold text-muted">
                       {group.items.length}{" "}
                       {group.items.length === 1 ? "item" : "items"}
@@ -551,17 +633,17 @@ export function SharedListClient({
                         {subtotal}
                       </span>
                     )}
-                  </div>
+                  </summary>
                   {viewMode === "list" ? (
-                    <div className="space-y-2.5">
+                    <div className="space-y-2.5 pt-1">
                       {group.items.map((item) => renderItemRow(item))}
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-5 pt-1 sm:grid-cols-2 lg:grid-cols-3">
                       {group.items.map((item) => renderItemCard(item))}
                     </div>
                   )}
-                </section>
+                </details>
               );
             })}
           </div>

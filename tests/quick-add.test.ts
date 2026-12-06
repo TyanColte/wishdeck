@@ -306,4 +306,41 @@ describe("Quick-Add Target Resolution & Schema Migration", () => {
       ).toBeNull();
     }
   });
+
+  it("computes single-currency wishlist totals weighted by quantity in getUserListsOverview", () => {
+    const user = insertTestUser(db, "totals");
+    const ts = "2026-01-01T10:00:00.000Z";
+    const singleCurrencyList = insertTestList(db, user.id, "USD List", "2026-01-03T10:00:00.000Z");
+    const mixedCurrencyList = insertTestList(db, user.id, "Mixed List", "2026-01-02T10:00:00.000Z");
+    const unpricedList = insertTestList(db, user.id, "Unpriced List", "2026-01-01T10:00:00.000Z");
+
+    const insertItem = db.prepare(
+      `INSERT INTO items (id, list_id, title, url, image_url, price_text, price_cents, currency, store_name, notes, quantity, priority, sort_order, created_at, updated_at)
+       VALUES (?, ?, 'Item', '', '', '', ?, ?, 'Amazon', '', ?, 'normal', 0, ?, ?)`
+    );
+
+    insertItem.run(createId(), singleCurrencyList, 1500, "USD", 2, ts, ts);
+    insertItem.run(createId(), singleCurrencyList, 999, "usd", 1, ts, ts);
+    insertItem.run(createId(), singleCurrencyList, null, "USD", 1, ts, ts);
+
+    insertItem.run(createId(), mixedCurrencyList, 1000, "USD", 1, ts, ts);
+    insertItem.run(createId(), mixedCurrencyList, 1000, "EUR", 1, ts, ts);
+
+    insertItem.run(createId(), unpricedList, null, "USD", 1, ts, ts);
+
+    const overview = getUserListsOverview(user.id).ownedLists;
+    const byId = new Map(overview.map((l) => [l.id, l]));
+
+    expect(byId.get(singleCurrencyList)?.itemCount).toBe(3);
+    expect(byId.get(singleCurrencyList)?.totalCents).toBe(3999);
+    expect(byId.get(singleCurrencyList)?.totalCurrency).toBe("USD");
+
+    expect(byId.get(mixedCurrencyList)?.itemCount).toBe(2);
+    expect(byId.get(mixedCurrencyList)?.totalCents).toBeNull();
+    expect(byId.get(mixedCurrencyList)?.totalCurrency).toBeNull();
+
+    expect(byId.get(unpricedList)?.itemCount).toBe(1);
+    expect(byId.get(unpricedList)?.totalCents).toBeNull();
+    expect(byId.get(unpricedList)?.totalCurrency).toBeNull();
+  });
 });
