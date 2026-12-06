@@ -12,6 +12,7 @@ import {
   List as ListIcon,
   RefreshCw,
   ShieldCheck,
+  Store,
   User as UserIcon,
 } from "lucide-react";
 import { ClaimModal } from "@/components/ClaimModal";
@@ -20,6 +21,7 @@ import { ItemListRow } from "@/components/ItemListRow";
 import { Navbar } from "@/components/Navbar";
 import { useToast } from "@/components/ToastProvider";
 import { getAccentMeta, getOccasionLabel } from "@/components/ui-constants";
+import { formatGroupSubtotal, groupItemsByShop } from "@/lib/item-grouping";
 import type {
   ClaimSummary,
   SerializedItem,
@@ -43,6 +45,7 @@ export function SharedListClient({
   const [payload, setPayload] = useState<SerializedListPayload>(initialPayload);
   const [filter, setFilter] = useState<FilterTab>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [groupByShop, setGroupByShop] = useState(false);
   const [claimItem, setClaimItem] = useState<SerializedItem | null>(null);
   const [savingList, setSavingList] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -52,6 +55,9 @@ export function SharedListClient({
       const saved = localStorage.getItem("wishdeck-view-mode");
       if (saved === "list" || saved === "grid") {
         setViewMode(saved);
+      }
+      if (localStorage.getItem("wishdeck-group-by-shop") === "1") {
+        setGroupByShop(true);
       }
     } catch {
       // Ignore storage errors
@@ -65,6 +71,18 @@ export function SharedListClient({
     } catch {
       // Ignore storage errors
     }
+  };
+
+  const toggleGroupByShop = () => {
+    setGroupByShop((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("wishdeck-group-by-shop", next ? "1" : "0");
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
   };
 
   const { list, owner, isOwner, isSaved, claimsHidden, items } = payload;
@@ -229,9 +247,40 @@ export function SharedListClient({
     });
   }, [items, claimsHidden, filter]);
 
+  const shopGroups = useMemo(
+    () => (groupByShop ? groupItemsByShop(filteredItems) : []),
+    [groupByShop, filteredItems]
+  );
+
   const accent = getAccentMeta(list.accentColor);
   const canClaim =
     !isOwner && !claimsHidden && (Boolean(viewer) || list.allowGuestClaims);
+
+  const renderItemRow = (item: SerializedItem) => (
+    <ItemListRow
+      key={item.id}
+      item={item}
+      isOwner={false}
+      claimsHidden={claimsHidden}
+      canClaim={canClaim}
+      onOpenClaim={(it) => setClaimItem(it)}
+      onUpgradeClaim={handleUpgradeClaim}
+      onReleaseClaim={handleReleaseClaim}
+    />
+  );
+
+  const renderItemCard = (item: SerializedItem) => (
+    <ItemCard
+      key={item.id}
+      item={item}
+      isOwner={false}
+      claimsHidden={claimsHidden}
+      canClaim={canClaim}
+      onOpenClaim={(it) => setClaimItem(it)}
+      onUpgradeClaim={handleUpgradeClaim}
+      onReleaseClaim={handleReleaseClaim}
+    />
+  );
 
   return (
     <div className="min-h-dvh bg-bg text-fg">
@@ -413,11 +462,27 @@ export function SharedListClient({
               </span>
             )}
 
-            <div
-              role="group"
-              aria-label="Layout view"
-              className="ml-auto inline-flex rounded-xl border border-border bg-surface p-0.5"
-            >
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleGroupByShop}
+                aria-pressed={groupByShop}
+                title="Group items by shop"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                  groupByShop
+                    ? "border-accent/40 bg-accent-soft text-accent"
+                    : "border-border bg-surface text-fg hover:bg-surface-2"
+                }`}
+              >
+                <Store className="h-3.5 w-3.5" />
+                <span>By Shop</span>
+              </button>
+
+              <div
+                role="group"
+                aria-label="Layout view"
+                className="inline-flex rounded-xl border border-border bg-surface p-0.5"
+              >
               <button
                 type="button"
                 onClick={() => chooseViewMode("grid")}
@@ -448,6 +513,7 @@ export function SharedListClient({
                 <ListIcon className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">List</span>
               </button>
+              </div>
             </div>
           </div>
         )}
@@ -462,35 +528,50 @@ export function SharedListClient({
                 : "No items match that filter."}
             </p>
           </div>
+        ) : groupByShop ? (
+          <div className="space-y-6">
+            {shopGroups.map((group) => {
+              const subtotal = formatGroupSubtotal(
+                group.totalCents,
+                group.currency
+              );
+              return (
+                <section key={group.key} className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2 border-b border-border/80 pb-2">
+                    <Store className="h-4 w-4 text-accent" />
+                    <h2 className="text-base font-bold text-fg">
+                      {group.label}
+                    </h2>
+                    <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold text-muted">
+                      {group.items.length}{" "}
+                      {group.items.length === 1 ? "item" : "items"}
+                    </span>
+                    {subtotal && (
+                      <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-semibold text-accent">
+                        {subtotal}
+                      </span>
+                    )}
+                  </div>
+                  {viewMode === "list" ? (
+                    <div className="space-y-2.5">
+                      {group.items.map((item) => renderItemRow(item))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                      {group.items.map((item) => renderItemCard(item))}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
         ) : viewMode === "list" ? (
           <div className="space-y-2.5">
-            {filteredItems.map((item) => (
-              <ItemListRow
-                key={item.id}
-                item={item}
-                isOwner={false}
-                claimsHidden={claimsHidden}
-                canClaim={canClaim}
-                onOpenClaim={(it) => setClaimItem(it)}
-                onUpgradeClaim={handleUpgradeClaim}
-                onReleaseClaim={handleReleaseClaim}
-              />
-            ))}
+            {filteredItems.map((item) => renderItemRow(item))}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredItems.map((item) => (
-              <ItemCard
-                key={item.id}
-                item={item}
-                isOwner={false}
-                claimsHidden={claimsHidden}
-                canClaim={canClaim}
-                onOpenClaim={(it) => setClaimItem(it)}
-                onUpgradeClaim={handleUpgradeClaim}
-                onReleaseClaim={handleReleaseClaim}
-              />
-            ))}
+            {filteredItems.map((item) => renderItemCard(item))}
           </div>
         )}
       </main>

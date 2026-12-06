@@ -12,6 +12,7 @@ import {
   Minus,
   Pencil,
   Plus,
+  RefreshCw,
   ShoppingBag,
   SlidersHorizontal,
   Star,
@@ -48,6 +49,8 @@ interface ItemListRowProps {
     itemId: string,
     patch: QuickPatchPayload
   ) => Promise<boolean>;
+  isRefreshing?: boolean;
+  onRefresh?: (itemId: string) => void;
   onEdit?: (item: SerializedItem) => void;
   onDelete?: (itemId: string) => void;
   onOpenClaim?: (item: SerializedItem) => void;
@@ -67,6 +70,8 @@ export function ItemListRow({
   onDragHandlePointerDown,
   onKeyboardMove,
   onQuickPatch,
+  isRefreshing = false,
+  onRefresh,
   onEdit,
   onDelete,
   onOpenClaim,
@@ -496,6 +501,22 @@ export function ItemListRow({
                 <Plus className="h-3 w-3" />
               </button>
             </div>
+
+            {isOwner && item.url && onRefresh && (
+              <button
+                type="button"
+                disabled={isRefreshing}
+                onClick={() => onRefresh(item.id)}
+                title="Fix match — re-fetch title, photo, and price from URL"
+                aria-label={`Fix match for ${item.title}`}
+                className="inline-flex items-center gap-1 rounded-xl border border-border px-2.5 py-1.5 text-xs font-medium text-fg transition hover:bg-surface-2 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+                />
+                <span className="hidden lg:inline">Fix Match</span>
+              </button>
+            )}
 
             <button
               type="button"

@@ -11,7 +11,7 @@ import { cacheRemoteImage } from "@/lib/images";
 import { parsePrice, scrapeUrl } from "@/lib/scraper";
 import { SsrfBlockedError } from "@/lib/ssrf";
 import type { ItemPriority } from "@/lib/types";
-import { extractSharedPayload, inferStoreName } from "@/lib/url-extract";
+import { extractSharedPayload } from "@/lib/url-extract";
 import {
   DomainError,
   mapItemRow,
@@ -118,18 +118,7 @@ export async function POST(request: Request) {
       currency = parsed.currency;
     };
 
-    if (extracted.url && extracted.fallbackTitle && clientImageUrl) {
-      // Client (e.g., Desktop Bookmarklet) already extracted DOM metadata; skip redundant server scrape.
-      imageUrl = await cacheRemoteImage(clientImageUrl);
-      applyClientPrice("USD");
-      if (!storeName) {
-        try {
-          storeName = inferStoreName(new URL(extracted.url));
-        } catch {
-          storeName = "";
-        }
-      }
-    } else if (extracted.url) {
+    if (extracted.url) {
       const scraped = await scrapeUrl(extracted.url, extracted.fallbackTitle);
       title = scraped.title || title;
       url = scraped.url;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Gift,
   Pencil,
+  RefreshCw,
   ShoppingBag,
   Star,
   Trash2,
@@ -24,6 +25,8 @@ interface ItemCardProps {
   canClaim: boolean;
   isFirst?: boolean;
   isLast?: boolean;
+  isRefreshing?: boolean;
+  onRefresh?: (itemId: string) => void;
   onEdit?: (item: SerializedItem) => void;
   onDelete?: (itemId: string) => void;
   onMove?: (itemId: string, direction: "up" | "down") => void;
@@ -71,6 +74,8 @@ export function ItemCard({
   canClaim,
   isFirst,
   isLast,
+  isRefreshing = false,
+  onRefresh,
   onEdit,
   onDelete,
   onMove,
@@ -81,6 +86,10 @@ export function ItemCard({
   const [imgError, setImgError] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busyClaimId, setBusyClaimId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [item.imageUrl]);
 
   const summary = !claimsHidden ? item.claimSummary : null;
   const isFullyClaimed =
@@ -299,6 +308,21 @@ export function ItemCard({
               </div>
 
               <div className="flex items-center gap-1">
+                {onRefresh && item.url && (
+                  <button
+                    type="button"
+                    disabled={isRefreshing}
+                    onClick={() => onRefresh(item.id)}
+                    title="Fix match — re-fetch title, photo, and price from URL"
+                    aria-label={`Fix match for ${item.title}`}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted transition hover:bg-surface-2 hover:text-fg disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`}
+                    />
+                    Fix Match
+                  </button>
+                )}
                 {onEdit && (
                   <button
                     type="button"

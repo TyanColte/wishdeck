@@ -7,12 +7,17 @@ import {
 } from "@/lib/bookmarklet";
 
 describe("Bookmarklet code", () => {
-  it("builds valid bookmarklet JavaScript with auto-closing popup params and JSON-LD image support", () => {
+  it("builds valid bookmarklet JavaScript with auto-closing popup params, Amazon selectors, and JSON-LD image support", () => {
     const code = buildBookmarkletCode("https://wishdeck.example.com/");
     expect(code.startsWith("javascript:")).toBe(true);
     expect(code).toContain("https://wishdeck.example.com/share");
     expect(code).toContain("contentUrl");
     expect(code).toContain("contentURL");
+    expect(code).toContain("#productTitle");
+    expect(code).toContain("#landingImage");
+    expect(code).toContain(".a-offscreen");
+    expect(code).toContain("chat history");
+    expect(code).toContain("prime|rufus|logo");
     expect(code).toContain("popup");
     expect(code).toContain("wishdeck_quick_add");
     expect(code).toContain("popup=yes");
