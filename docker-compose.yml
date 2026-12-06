@@ -1,0 +1,27 @@
+services:
+  wishdeck:
+    build: .
+    container_name: wishdeck
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    ports:
+      - "${WISHDECK_PORT:-3040}:3000"
+    volumes:
+      - "${WISHDECK_DATA:-./data}:/app/data"
+    environment:
+      DATA_DIR: /app/data
+      APP_URL: ${APP_URL:-http://localhost:3040}
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-Wishdeck}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      COOKIE_SECURE: ${COOKIE_SECURE:-auto}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_PROVIDER_NAME: ${OIDC_PROVIDER_NAME:-Authentik}

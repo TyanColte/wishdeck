@@ -1,0 +1,293 @@
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { getDb, nowIso } from "@/lib/db";
+import {
+  handleRouteError,
+  jsonError,
+  parsePositiveInt,
+  sanitizeExternalUrl,
+  sanitizeImageUrlInput,
+  VALID_PRIORITIES,
+} from "@/lib/http";
+import { cacheRemoteImage, cleanupUnusedImages } from "@/lib/images";
+import { parsePrice } from "@/lib/scraper";
+import type { ItemPriority } from "@/lib/types";
+import { mapItemRow } from "@/lib/wishlist-service";
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return jsonError("Authentication required", 401);
+
+    const { id } = await context.params;
+    const db = getDb();
+    const existing = db
+      .prepare(
+        `SELECT i.*, l.owner_id
+         FROM items i
+         JOIN lists l ON l.id = i.list_id
+         WHERE i.id = ?`
+      )
+      .get(id) as
+      | {
+          id: string;
+          list_id: string;
+          owner_id: string;
+          title: string;
+          url: string;
+          image_url: string;
+          price_text: string;
+          price_cents: number | null;
+          currency: string;
+          store_name: string;
+          notes: string;
+          quantity: number;
+          priority: ItemPriority;
+          sort_order: number;
+        }
+      | undefined;
+
+    if (!existing) return jsonError("Item not found", 404);
+    if (existing.owner_id !== user.id) return jsonError("Forbidden", 403);
+
+    const body = (await request.json()) as {
+      listId?: string;
+      title?: string;
+      url?: string;
+      imageUrl?: string;
+      priceText?: string;
+      priceCents?: number | null;
+      currency?: string;
+      storeName?: string;
+      notes?: string;
+      quantity?: number;
+      priority?: ItemPriority;
+      sortOrder?: number;
+      moveDirection?: "up" | "down";
+    };
+
+    if (body.moveDirection === "up" || body.moveDirection === "down") {
+      db.transaction(() => {
+        const siblings = db
+          .prepare(
+            `SELECT id FROM items
+             WHERE list_id = ?
+             ORDER BY sort_order ASC, created_at DESC`
+          )
+          .all(existing.list_id) as Array<{ id: string }>;
+
+        const idx = siblings.findIndex((s) => s.id === id);
+        if (idx !== -1) {
+          const targetIdx = body.moveDirection === "up" ? idx - 1 : idx + 1;
+          if (targetIdx >= 0 && targetIdx < siblings.length) {
+            const temp = siblings[idx];
+            siblings[idx] = siblings[targetIdx];
+            siblings[targetIdx] = temp;
+          }
+        }
+
+        const updateSort = db.prepare(
+          "UPDATE items SET sort_order = ? WHERE id = ?"
+        );
+        siblings.forEach((sib, order) => {
+          updateSort.run(order, sib.id);
+        });
+        const now = nowIso();
+        db.prepare(
+          "UPDATE lists SET updated_at = ?, last_active_at = ? WHERE id = ?"
+        ).run(now, now, existing.list_id);
+      })();
+
+      const updated = db
+        .prepare("SELECT * FROM items WHERE id = ?")
+        .get(id) as never;
+      return NextResponse.json({ item: mapItemRow(updated) });
+    }
+
+    const nextTitle =
+      body.title !== undefined
+        ? body.title.trim().slice(0, 240)
+        : existing.title;
+    if (!nextTitle) return jsonError("Item title cannot be empty", 400);
+
+    const nextQuantity =
+      body.quantity !== undefined
+        ? parsePositiveInt(body.quantity, existing.quantity, 99)
+        : existing.quantity;
+    if (nextQuantity === null) {
+      return jsonError("Quantity must be a positive integer between 1 and 99", 400);
+    }
+
+    const nextUrl =
+      body.url !== undefined ? sanitizeExternalUrl(body.url) : existing.url;
+
+    let nextImage = existing.image_url;
+    let oldImageToCleanup = "";
+    if (body.imageUrl !== undefined) {
+      const cleaned = sanitizeImageUrlInput(body.imageUrl);
+      if (cleaned !== existing.image_url) {
+        oldImageToCleanup = existing.image_url;
+        nextImage = cleaned ? await cacheRemoteImage(cleaned) : "";
+      }
+    }
+
+    let nextPriceText =
+      body.priceText !== undefined
+        ? body.priceText.trim().slice(0, 40)
+        : existing.price_text;
+    let nextCurrency =
+      body.currency !== undefined
+        ? body.currency.trim().toUpperCase().slice(0, 6) || "USD"
+        : existing.currency;
+    let nextPriceCents =
+      body.priceCents !== undefined
+        ? typeof body.priceCents === "number" && Number.isFinite(body.priceCents)
+          ? Math.max(0, Math.round(body.priceCents))
+          : null
+        : existing.price_cents;
+
+    if (body.priceText !== undefined && body.priceCents === undefined) {
+      if (nextPriceText === "") {
+        nextPriceCents = null;
+      } else {
+        const parsed = parsePrice(nextPriceText, nextCurrency);
+        if (parsed.priceCents !== null) {
+          nextPriceCents = parsed.priceCents;
+          nextPriceText = parsed.priceText;
+          nextCurrency = parsed.currency;
+        }
+      }
+    }
+
+    const nextStoreName =
+      body.storeName !== undefined
+        ? body.storeName.trim().slice(0, 80)
+        : existing.store_name;
+    const nextNotes =
+      body.notes !== undefined
+        ? body.notes.trim().slice(0, 1000)
+        : existing.notes;
+    let nextListId = existing.list_id;
+    let movedToNewList = false;
+    if (body.listId !== undefined && body.listId !== existing.list_id) {
+      const targetList = db
+        .prepare("SELECT id, owner_id FROM lists WHERE id = ?")
+        .get(body.listId) as { id: string; owner_id: string } | undefined;
+      if (!targetList) {
+        return jsonError("Target wishlist not found", 404);
+      }
+      if (targetList.owner_id !== user.id) {
+        return jsonError("Forbidden", 403);
+      }
+      nextListId = targetList.id;
+      movedToNewList = true;
+    }
+
+    const nextPriority =
+      body.priority && VALID_PRIORITIES.has(body.priority)
+        ? body.priority
+        : existing.priority;
+    let nextSortOrder =
+      typeof body.sortOrder === "number" && Number.isFinite(body.sortOrder)
+        ? Math.floor(body.sortOrder)
+        : existing.sort_order;
+    if (movedToNewList && body.sortOrder === undefined) {
+      const maxRow = db
+        .prepare(
+          "SELECT COALESCE(MAX(sort_order), -1) AS max_sort FROM items WHERE list_id = ?"
+        )
+        .get(nextListId) as { max_sort: number };
+      nextSortOrder = maxRow.max_sort + 1;
+    }
+
+    const now = nowIso();
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE items
+         SET list_id = ?, title = ?, url = ?, image_url = ?, price_text = ?, price_cents = ?, currency = ?, store_name = ?, notes = ?, quantity = ?, priority = ?, sort_order = ?, updated_at = ?
+         WHERE id = ?`
+      ).run(
+        nextListId,
+        nextTitle,
+        nextUrl,
+        nextImage,
+        nextPriceText,
+        nextPriceCents,
+        nextCurrency,
+        nextStoreName,
+        nextNotes,
+        nextQuantity,
+        nextPriority,
+        nextSortOrder,
+        now,
+        id
+      );
+
+      if (movedToNewList) {
+        db.prepare("UPDATE lists SET updated_at = ? WHERE id = ?").run(
+          now,
+          existing.list_id
+        );
+      }
+      db.prepare(
+        "UPDATE lists SET updated_at = ?, last_active_at = ? WHERE id = ?"
+      ).run(now, now, nextListId);
+    })();
+
+    if (oldImageToCleanup) {
+      await cleanupUnusedImages([oldImageToCleanup]);
+    }
+
+    const updated = db
+      .prepare("SELECT * FROM items WHERE id = ?")
+      .get(id) as never;
+    return NextResponse.json({ item: mapItemRow(updated) });
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return jsonError("Authentication required", 401);
+
+    const { id } = await context.params;
+    const db = getDb();
+    const existing = db
+      .prepare(
+        `SELECT i.id, i.list_id, i.image_url, l.owner_id
+         FROM items i
+         JOIN lists l ON l.id = i.list_id
+         WHERE i.id = ?`
+      )
+      .get(id) as
+      | { id: string; list_id: string; image_url: string; owner_id: string }
+      | undefined;
+
+    if (!existing) return jsonError("Item not found", 404);
+    if (existing.owner_id !== user.id) return jsonError("Forbidden", 403);
+
+    const now = nowIso();
+    db.transaction(() => {
+      db.prepare("DELETE FROM items WHERE id = ?").run(id);
+      db.prepare(
+        "UPDATE lists SET updated_at = ?, last_active_at = ? WHERE id = ?"
+      ).run(now, now, existing.list_id);
+    })();
+
+    if (existing.image_url) {
+      await cleanupUnusedImages([existing.image_url]);
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
