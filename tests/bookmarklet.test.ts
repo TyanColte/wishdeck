@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildBookmarkletCode } from "@/lib/bookmarklet";
+import {
+  buildBookmarkletCode,
+  sanitizeShortcutImportUrl,
+} from "@/lib/bookmarklet";
 
 describe("Bookmarklet code", () => {
   it("builds valid bookmarklet JavaScript with auto-closing popup params and JSON-LD image support", () => {
@@ -37,5 +40,24 @@ describe("Bookmarklet code", () => {
     const httpsCode = buildBookmarkletCode("https://wishdeck.example.com:8443/path/");
     expect(httpsCode).toContain('"https://wishdeck.example.com:8443/share"');
     expect(() => new Function(httpsCode.slice("javascript:".length))).not.toThrow();
+  });
+
+  it("validates optional HTTPS iCloud shortcut import URLs strictly", () => {
+    expect(
+      sanitizeShortcutImportUrl("  https://www.icloud.com/shortcuts/abc123def  ")
+    ).toBe("https://www.icloud.com/shortcuts/abc123def");
+
+    for (const invalid of [
+      "",
+      "   ",
+      null,
+      undefined,
+      "http://www.icloud.com/shortcuts/abc123",
+      "javascript:alert(1)",
+      "shortcuts://import-shortcut",
+      "not-a-url",
+    ]) {
+      expect(sanitizeShortcutImportUrl(invalid)).toBeNull();
+    }
   });
 });

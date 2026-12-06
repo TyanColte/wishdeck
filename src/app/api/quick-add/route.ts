@@ -3,48 +3,84 @@ import { getRequestUser } from "@/lib/auth";
 import { createId, getDb, nowIso } from "@/lib/db";
 import {
   checkRateLimit,
-  handleRouteError,
-  jsonError,
   parsePositiveInt,
   sanitizeImageUrlInput,
   VALID_PRIORITIES,
 } from "@/lib/http";
 import { cacheRemoteImage } from "@/lib/images";
 import { parsePrice, scrapeUrl } from "@/lib/scraper";
+import { SsrfBlockedError } from "@/lib/ssrf";
 import type { ItemPriority } from "@/lib/types";
 import { extractSharedPayload, inferStoreName } from "@/lib/url-extract";
-import { mapItemRow, resolveQuickAddList } from "@/lib/wishlist-service";
+import {
+  DomainError,
+  mapItemRow,
+  resolveQuickAddList,
+} from "@/lib/wishlist-service";
+
+function quickAddError(error: string, status: number): NextResponse {
+  return NextResponse.json(
+    { ok: false, error, message: `Wishdeck: ${error}` },
+    { status }
+  );
+}
+
+function normalizeSharedField(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const joined = value
+      .filter((entry): entry is string => typeof entry === "string")
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .join(" ");
+    return joined || undefined;
+  }
+  return undefined;
+}
 
 export async function POST(request: Request) {
   try {
     const user = await getRequestUser(request);
-    if (!user) return jsonError("Authentication required", 401);
+    if (!user) return quickAddError("Authentication required", 401);
 
     if (!checkRateLimit(`quickadd:${user.id}`, 30, 60_000)) {
-      return jsonError("Rate limit exceeded. Please wait a moment.", 429);
+      return quickAddError("Rate limit exceeded. Please wait a moment.", 429);
     }
 
-    const body = (await request.json()) as {
-      url?: string;
-      text?: string;
-      title?: string;
-      imageUrl?: string;
-      priceText?: string;
-      storeName?: string;
-      listId?: string;
-      notes?: string;
-      priority?: ItemPriority;
-      quantity?: number;
-    };
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return quickAddError("Invalid JSON request body", 400);
+    }
+
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return quickAddError("Invalid JSON request body", 400);
+    }
+
+    const body = rawBody as Record<string, unknown>;
+    const rawUrl = normalizeSharedField(body.url);
+    const rawText = normalizeSharedField(body.text);
+    const rawTitle = normalizeSharedField(body.title);
+    const rawImageUrl = normalizeSharedField(body.imageUrl);
+    const rawPriceText = normalizeSharedField(body.priceText);
+    const rawStoreName = normalizeSharedField(body.storeName);
+    const rawListId = normalizeSharedField(body.listId);
+    const rawNotes = normalizeSharedField(body.notes);
+    const rawPriority = normalizeSharedField(body.priority) as
+      | ItemPriority
+      | undefined;
 
     const extracted = extractSharedPayload({
-      url: body.url,
-      text: body.text,
-      title: body.title,
+      url: rawUrl,
+      text: rawText,
+      title: rawTitle,
     });
 
     if (!extracted.url && !extracted.fallbackTitle) {
-      return jsonError(
+      return quickAddError(
         "Provide a product link (url/text) or an item title",
         400
       );
@@ -52,15 +88,18 @@ export async function POST(request: Request) {
 
     const quantity = parsePositiveInt(body.quantity, 1, 99);
     if (quantity === null) {
-      return jsonError("Quantity must be a positive integer between 1 and 99", 400);
+      return quickAddError(
+        "Quantity must be a positive integer between 1 and 99",
+        400
+      );
     }
 
     const db = getDb();
-    const targetList = resolveQuickAddList(user, body.listId);
+    const targetList = resolveQuickAddList(user, rawListId);
 
-    const clientImageUrl = sanitizeImageUrlInput(body.imageUrl);
-    const clientPriceText = (body.priceText || "").trim().slice(0, 40);
-    const clientStoreName = (body.storeName || "").trim().slice(0, 80);
+    const clientImageUrl = sanitizeImageUrlInput(rawImageUrl);
+    const clientPriceText = (rawPriceText || "").trim().slice(0, 40);
+    const clientStoreName = (rawStoreName || "").trim().slice(0, 80);
 
     let title = extracted.fallbackTitle;
     let url = extracted.url || "";
@@ -115,10 +154,10 @@ export async function POST(request: Request) {
     }
 
     const finalTitle = (title || "Saved item").trim().slice(0, 240);
-    const notes = (body.notes || "").trim().slice(0, 1000);
+    const notes = (rawNotes || "").trim().slice(0, 1000);
     const priority: ItemPriority =
-      body.priority && VALID_PRIORITIES.has(body.priority)
-        ? body.priority
+      rawPriority && VALID_PRIORITIES.has(rawPriority)
+        ? rawPriority
         : "normal";
 
     const maxSort = db
@@ -172,6 +211,13 @@ export async function POST(request: Request) {
       { status: 201 }
     );
   } catch (err) {
-    return handleRouteError(err);
+    if (err instanceof DomainError) {
+      return quickAddError(err.message, err.status);
+    }
+    if (err instanceof SsrfBlockedError) {
+      return quickAddError(err.message, 400);
+    }
+    console.error("Unhandled quick-add error:", err);
+    return quickAddError("Unexpected server error", 500);
   }
 }

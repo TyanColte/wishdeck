@@ -1,6 +1,11 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mapUserRow, type UserRow } from "@/lib/auth";
+import {
+  authenticateBearerToken,
+  createApiToken,
+  mapUserRow,
+  type UserRow,
+} from "@/lib/auth";
 import {
   createId,
   createShareSlug,
@@ -249,6 +254,56 @@ describe("Quick-Add Target Resolution & Schema Migration", () => {
       globalThis.__wishdeckDb = prevCached;
       globalThis.__wishdeckDbSchemaVersion = prevVersion;
       hmrDb.close();
+    }
+  });
+
+  it("accepts Bearer, bare Authorization, and X-Api-Key headers for wd_ tokens", () => {
+    const user = insertTestUser(db, "shortcutuser");
+    const { rawToken } = createApiToken(user.id, "iOS Shortcut");
+
+    expect(
+      authenticateBearerToken(
+        new Request("https://wishdeck.example.com/api/quick-add", {
+          headers: { Authorization: `Bearer ${rawToken}` },
+        })
+      )?.id
+    ).toBe(user.id);
+
+    expect(
+      authenticateBearerToken(
+        new Request("https://wishdeck.example.com/api/quick-add", {
+          headers: { Authorization: `bearer ${rawToken}` },
+        })
+      )?.id
+    ).toBe(user.id);
+
+    expect(
+      authenticateBearerToken(
+        new Request("https://wishdeck.example.com/api/quick-add", {
+          headers: { Authorization: rawToken },
+        })
+      )?.id
+    ).toBe(user.id);
+
+    expect(
+      authenticateBearerToken(
+        new Request("https://wishdeck.example.com/api/quick-add", {
+          headers: { "X-Api-Key": rawToken },
+        })
+      )?.id
+    ).toBe(user.id);
+
+    for (const headers of [
+      {},
+      { Authorization: "Bearer not_a_valid_token" },
+      { Authorization: "wd_0000deadbeef" },
+      { "X-Api-Key": "wd_0000deadbeef" },
+    ] as Array<Record<string, string>>) {
+      expect(
+        authenticateBearerToken(
+          new Request("https://wishdeck.example.com/api/quick-add", { headers })
+        )
+      ).toBeNull();
     }
   });
 });

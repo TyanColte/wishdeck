@@ -317,8 +317,11 @@ export function revokeApiToken(userId: string, tokenId: string): boolean {
 }
 
 export function authenticateBearerToken(request: Request): User | null {
-  const authHeader = request.headers.get("authorization") || "";
-  const match = authHeader.match(/^Bearer\s+(wd_[a-f0-9]+)$/i);
+  const authHeader = (request.headers.get("authorization") || "").trim();
+  const apiKeyHeader = (request.headers.get("x-api-key") || "").trim();
+  const match =
+    authHeader.match(/^(?:Bearer\s+)?(wd_[a-f0-9]+)$/i) ||
+    apiKeyHeader.match(/^(wd_[a-f0-9]+)$/i);
   if (!match) return null;
 
   const tokenHash = sha256Hex(match[1]);
