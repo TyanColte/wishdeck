@@ -90,3 +90,14 @@ Once signed in, open **`/tools`** in Wishdeck for:
 - **Android PWA** installation and native Share Sheet auto-add
 - **Apple Shortcuts** step-by-step setup (silent background `POST /api/quick-add` with a personal `wd_...` token or `/share` URL)
 - **Desktop Bookmarklet** auto-closing popup for one-click saves (including anti-bot stores like Etsy)
+
+---
+
+## Contributing & Community
+
+- Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md).
+- To report a security issue privately, see [SECURITY.md](SECURITY.md).
+
+## License
+
+Wishdeck is open-source software licensed under the [MIT License](LICENSE).

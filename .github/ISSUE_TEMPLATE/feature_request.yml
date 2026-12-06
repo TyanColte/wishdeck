@@ -1,0 +1,25 @@
+name: Feature Request
+description: Suggest an improvement, new theme, store extractor, or workflow enhancement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the workflow gap or annoyance this feature would help with.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you'd expect the feature or UI to work while keeping Wishdeck lightweight.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional notes on workarounds or tradeoffs.
+    validations:
+      required: false

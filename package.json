@@ -1,6 +1,7 @@
 {
   "name": "wishdeck",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3040",

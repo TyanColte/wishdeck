@@ -1,0 +1,40 @@
+name: Bug Report
+description: Report broken link scraping, UI bugs, or unexpected behavior in Wishdeck.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please check existing issues first and never include private passwords, session cookies, or API tokens (`wd_...`).
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open '...'
+        2. Share/paste link '...'
+        3. See error '...'
+    validations:
+      required: true
+  - type: input
+    id: deployment
+    attributes:
+      label: Deployment method & browser/device
+      placeholder: "e.g., Docker (ghcr.io/tyancolte/wishdeck:latest), Chrome Desktop / Android PWA / iOS Safari"
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or store URL (if scraping issue)
+      description: Redact any domains or tokens you don't want public.
+      render: text
+    validations:
+      required: false
