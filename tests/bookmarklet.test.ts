@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildBookmarkletCode,
+  DEFAULT_IOS_SHORTCUT_URL,
+  resolveShortcutImportUrl,
   sanitizeShortcutImportUrl,
 } from "@/lib/bookmarklet";
 
@@ -59,5 +61,23 @@ describe("Bookmarklet code", () => {
     ]) {
       expect(sanitizeShortcutImportUrl(invalid)).toBeNull();
     }
+  });
+
+  it("falls back to DEFAULT_IOS_SHORTCUT_URL unless overridden or explicitly disabled", () => {
+    expect(resolveShortcutImportUrl(undefined)).toBe(DEFAULT_IOS_SHORTCUT_URL);
+    expect(resolveShortcutImportUrl(null)).toBe(DEFAULT_IOS_SHORTCUT_URL);
+    expect(resolveShortcutImportUrl("   ")).toBe(DEFAULT_IOS_SHORTCUT_URL);
+
+    for (const disabled of ["none", "NONE", "off", "false", "disabled"]) {
+      expect(resolveShortcutImportUrl(disabled)).toBeNull();
+    }
+
+    expect(
+      resolveShortcutImportUrl("  https://www.icloud.com/shortcuts/custom123  ")
+    ).toBe("https://www.icloud.com/shortcuts/custom123");
+    expect(
+      resolveShortcutImportUrl("http://www.icloud.com/shortcuts/custom123")
+    ).toBeNull();
+    expect(resolveShortcutImportUrl("javascript:alert(1)")).toBeNull();
   });
 });

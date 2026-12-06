@@ -241,6 +241,211 @@ export function ToolsClient({
   const iosShareUrlTemplate = `${origin}/share?text=SHORTCUT_INPUT`;
   const quickAddEndpoint = `${origin}/api/quick-add`;
 
+  const manualBackgroundSteps = (
+    <ol className="space-y-2.5 leading-relaxed text-fg">
+      <li className="rounded-xl bg-surface-2/50 p-3.5">
+        <strong className="mb-1 block text-fg">
+          1. Create shortcut &amp; enable Share Sheet
+        </strong>
+        Open Apple&apos;s <strong>Shortcuts</strong> app → tap{" "}
+        <strong>+</strong> → tap the <strong>(i)</strong> info icon at the
+        bottom <em>(top right on iPad/Mac)</em> → turn on{" "}
+        <strong>Show in Share Sheet</strong> → tap <strong>Done</strong>. Tap
+        the blue <strong>Any</strong> pill in{" "}
+        <em>&ldquo;Receive Any input from Share Sheet&rdquo;</em> → tap{" "}
+        <strong>Clear</strong> → select only <strong>URLs</strong> and{" "}
+        <strong>Text</strong> → tap <strong>Done</strong>.
+        <span className="mt-1 block text-[11px] text-muted">
+          Tip: Leave <strong>Safari web pages</strong> unchecked so Safari hands
+          over the clean product link instead of webpage text.
+        </span>
+      </li>
+
+      <li className="rounded-xl bg-surface-2/50 p-3.5">
+        <strong className="mb-1.5 block text-fg">
+          2. Add <code>Get Contents of URL</code> &amp; expand its settings
+        </strong>
+        <p className="text-muted">
+          Tap <strong>Add Action</strong> → search{" "}
+          <strong className="text-fg">Get Contents of URL</strong> and tap it.
+          Paste this URL into the blue <strong>URL</strong> field, then tap the
+          small <strong className="text-fg">&gt;</strong> arrow on the right
+          side of the card to show Method, Headers, and Request Body:
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-bg px-2.5 py-2">
+          <code className="min-w-0 flex-1 truncate text-fg">
+            {quickAddEndpoint}
+          </code>
+          <CopyPill
+            value={quickAddEndpoint}
+            label="Copy URL"
+            toastLabel="Endpoint URL"
+          />
+        </div>
+      </li>
+
+      <li className="rounded-xl bg-surface-2/50 p-3.5">
+        <strong className="mb-1.5 block text-fg">
+          3. Set Method to <code>POST</code> &amp; add your{" "}
+          <code>Authorization</code> header
+        </strong>
+        <p className="text-muted">
+          Tap <strong>Method</strong> (currently <code>GET</code>) and change it
+          to <strong className="text-fg">POST</strong>. Next, tap{" "}
+          <strong>Headers</strong> →{" "}
+          <strong className="text-fg">Add new header</strong> and fill in the
+          two boxes:
+        </p>
+        <div className="mt-2 space-y-1.5 rounded-lg border border-border bg-bg p-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <span className="font-semibold text-muted">Key (left):</span>{" "}
+              <code className="rounded bg-surface-2 px-1.5 py-0.5 text-fg">
+                Authorization
+              </code>
+            </span>
+            <CopyPill
+              value="Authorization"
+              label="Copy Key"
+              toastLabel="Header key"
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-1.5">
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-semibold text-muted">Text (right):</span>{" "}
+              <code className="rounded bg-surface-2 px-1.5 py-0.5 text-fg">
+                {mintedToken
+                  ? `Bearer ${mintedToken}`
+                  : "Bearer <your minted token>"}
+              </code>
+            </span>
+            {mintedToken ? (
+              <CopyPill
+                value={`Bearer ${mintedToken}`}
+                label="Copy Header"
+                toastLabel="Authorization header value"
+                variant="accent"
+              />
+            ) : (
+              <CopyPill
+                value="Bearer "
+                label='Copy "Bearer "'
+                toastLabel="Bearer prefix"
+              />
+            )}
+          </div>
+        </div>
+      </li>
+
+      <li className="rounded-xl bg-surface-2/50 p-3.5">
+        <strong className="mb-1.5 block text-fg">
+          4. Set the JSON Request Body
+        </strong>
+        <p className="text-muted">
+          Keep <strong>Request Body</strong> set to{" "}
+          <strong className="text-fg">JSON</strong> → tap{" "}
+          <strong className="text-fg">Add new field</strong> → choose{" "}
+          <strong className="text-fg">Text</strong>, then enter:
+        </p>
+        <div className="mt-2 space-y-1.5 rounded-lg border border-border bg-bg p-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <span className="font-semibold text-muted">Key (left):</span>{" "}
+              <code className="rounded bg-surface-2 px-1.5 py-0.5 text-fg">
+                text
+              </code>
+            </span>
+            <CopyPill value="text" label="Copy Key" toastLabel="JSON key" />
+          </div>
+          <div className="border-t border-border/60 pt-1.5 text-muted">
+            <span className="font-semibold">Text (right):</span> Tap inside the
+            box, then tap <strong className="text-fg">Shortcut Input</strong> on
+            the suggestion bar above your keyboard{" "}
+            <em>
+              (or long-press the box → Select Variable → Shortcut Input)
+            </em>
+            .
+          </div>
+          {selectedListId && (
+            <div className="space-y-1 border-t border-border/60 pt-1.5">
+              <span className="block text-[11px] font-semibold text-accent">
+                Optional 2nd Text row (pins target list selected below):
+              </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <span className="font-semibold text-muted">Key:</span>{" "}
+                  <code className="rounded bg-surface-2 px-1.5 py-0.5 text-fg">
+                    listId
+                  </code>{" "}
+                  <span className="font-semibold text-muted">Text:</span>{" "}
+                  <code className="rounded bg-surface-2 px-1.5 py-0.5 text-fg">
+                    {selectedListId}
+                  </code>
+                </span>
+                <div className="flex gap-1.5">
+                  <CopyPill
+                    value="listId"
+                    label="Copy Key"
+                    toastLabel="listId key"
+                  />
+                  <CopyPill
+                    value={selectedListId}
+                    label="Copy ID"
+                    toastLabel="Target list ID"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </li>
+
+      <li className="rounded-xl bg-surface-2/50 p-3.5">
+        <strong className="mb-1.5 block text-fg">
+          5. Optional: Show a confirmation banner (2 separate actions)
+        </strong>
+        <ul className="space-y-1.5 text-muted">
+          <li className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              • Add <strong className="text-fg">Get Dictionary Value</strong> →
+              leave it set to <em>Get Value for Key in Contents of URL</em> →
+              set <strong className="text-fg">Key</strong> to{" "}
+              <code className="rounded bg-surface px-1.5 py-0.5 text-fg">
+                message
+              </code>
+            </span>
+            <CopyPill
+              value="message"
+              label="Copy Key"
+              toastLabel="Response key"
+            />
+          </li>
+          <li>
+            • Add <strong className="text-fg">Show Notification</strong> → clear{" "}
+            <em>Hello World</em>, then tap{" "}
+            <strong className="text-fg">Dictionary Value</strong> above your
+            keyboard <em>(optional: tap &gt; and set Title to Wishdeck)</em>.
+          </li>
+        </ul>
+      </li>
+
+      <li className="rounded-xl bg-surface-2/50 p-3.5">
+        <strong className="mb-1 block text-fg">
+          6. Rename &amp; test via Share Sheet
+        </strong>
+        Tap the shortcut name at the top → <strong>Rename</strong> →{" "}
+        <strong>Save to Wishdeck</strong>. To test, open any product in Safari
+        or Amazon, tap <strong>Share</strong> →{" "}
+        <strong>Save to Wishdeck</strong> → tap <strong>Always Allow</strong>{" "}
+        on iOS&apos;s one-time prompt.{" "}
+        <em>
+          (Do not test with the ▶ Play button inside Shortcuts — it runs with
+          empty input.)
+        </em>
+      </li>
+    </ol>
+  );
+
   return (
     <div className="min-h-dvh bg-bg text-fg">
       <Navbar user={user} />
@@ -353,67 +558,20 @@ export function ToolsClient({
             </p>
           </div>
 
-          {iosShortcutUrl ? (
-            <div className="mt-4 space-y-3 rounded-xl border border-accent/35 bg-accent/5 p-4 text-xs">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-0.5">
-                  <p className="text-sm font-bold text-fg">
-                    1-Tap Install via iCloud Shortcut
-                  </p>
-                  <p className="text-muted">
-                    Tap install on your iPhone/iPad, then paste your Endpoint
-                    URL and Shortcut Token during Apple&apos;s{" "}
-                    <strong>Set Up Shortcut</strong> prompts.
-                  </p>
-                </div>
-                <a
-                  href={iosShortcutUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-2.5 text-xs font-semibold text-accent-fg shadow-xs hover:bg-accent-hover"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  Install Apple Shortcut
-                </a>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 border-t border-accent/20 pt-2.5">
-                <span className="text-muted">Quick copy for setup:</span>
-                <CopyPill
-                  value={quickAddEndpoint}
-                  label="Copy Endpoint URL"
-                  toastLabel="Endpoint URL"
-                />
-                {mintedToken && (
-                  <CopyPill
-                    value={mintedToken}
-                    label="Copy Token"
-                    toastLabel="API token"
-                    variant="accent"
-                  />
-                )}
-              </div>
-            </div>
-          ) : (
+          {!iosShortcutUrl && (
             <details className="mt-4 rounded-xl border border-border bg-surface-2/40 px-4 py-3 text-xs">
               <summary className="cursor-pointer select-none font-semibold text-fg">
-                Want a 1-tap Apple Shortcut import button?
+                1-tap Apple Shortcut import disabled by administrator
               </summary>
               <div className="mt-2 space-y-1.5 leading-relaxed text-muted">
                 <p>
-                  Apple blocks unsigned <code>.shortcut</code> file downloads on
-                  iOS 15+, so 1-tap installation requires an Apple-signed{" "}
-                  <code>icloud.com/shortcuts/...</code> link with{" "}
-                  <strong>Import Questions</strong> configured in the Shortcuts
-                  app.
-                </p>
-                <p>
-                  Server admins can build the shortcut below once (with Import
-                  Questions for Endpoint URL and Authorization Token), share its
-                  iCloud link, and set{" "}
+                  This server has set{" "}
                   <code className="rounded bg-surface px-1.5 py-0.5 text-fg">
                     IOS_SHORTCUT_URL
                   </code>{" "}
-                  in <code>.env</code> to show a 1-tap Install button here.
+                  to disabled. Use the manual steps below, Option B, or remove{" "}
+                  <code>IOS_SHORTCUT_URL=none</code> in <code>.env</code> to
+                  re-enable the default iCloud Shortcut installer.
                 </p>
               </div>
             </details>
@@ -525,7 +683,7 @@ export function ToolsClient({
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-2/50 p-3.5">
                 <div>
                   <p className="font-semibold text-fg">
-                    First: Mint a Personal Shortcut Token
+                    1. Mint a Personal Shortcut Token
                   </p>
                   <p className="text-muted">
                     {tokens.length > 0
@@ -556,7 +714,7 @@ export function ToolsClient({
                   <div className="space-y-2">
                     <div>
                       <span className="mb-1 block text-[11px] font-medium text-muted">
-                        1) Authorization Header Value (ready to paste in Step 3):
+                        Authorization Header / Import Prompt Value (ready to paste):
                       </span>
                       <div className="flex items-center gap-2">
                         <code className="min-w-0 flex-1 truncate rounded-lg bg-surface px-2.5 py-1.5 font-mono text-xs text-fg">
@@ -564,15 +722,15 @@ export function ToolsClient({
                         </code>
                         <CopyPill
                           value={`Bearer ${mintedToken}`}
-                          label="Copy Header Value"
-                          toastLabel="Authorization header value"
+                          label="Copy Bearer Token"
+                          toastLabel="Bearer token"
                           variant="accent"
                         />
                       </div>
                     </div>
                     <div>
                       <span className="mb-1 block text-[11px] font-medium text-muted">
-                        2) Raw Token (for 1-Tap iCloud Import or manual typing):
+                        Raw Token (for X-Api-Key or custom scripts):
                       </span>
                       <div className="flex items-center gap-2">
                         <code className="min-w-0 flex-1 truncate rounded-lg bg-surface px-2.5 py-1.5 font-mono text-xs text-fg">
@@ -580,8 +738,8 @@ export function ToolsClient({
                         </code>
                         <CopyPill
                           value={mintedToken}
-                          label="Copy Token"
-                          toastLabel="API token"
+                          label="Copy Raw Token"
+                          toastLabel="Raw API token"
                         />
                       </div>
                     </div>
@@ -593,226 +751,84 @@ export function ToolsClient({
                 </div>
               )}
 
-              <ol className="space-y-2.5 leading-relaxed text-fg">
-                <li className="rounded-xl bg-surface-2/50 p-3.5">
-                  <strong className="mb-1 block text-fg">
-                    1. Create shortcut &amp; enable Share Sheet
-                  </strong>
-                  Open Apple&apos;s <strong>Shortcuts</strong> app → tap{" "}
-                  <strong>+</strong> → tap the <strong>(i)</strong> info icon at
-                  the bottom <em>(top right on iPad/Mac)</em> → turn on{" "}
-                  <strong>Show in Share Sheet</strong> → tap{" "}
-                  <strong>Done</strong>. Tap the blue <strong>Any</strong> pill
-                  in <em>&ldquo;Receive Any input from Share Sheet&rdquo;</em> →
-                  tap <strong>Clear</strong> → select only <strong>URLs</strong>{" "}
-                  and <strong>Text</strong> → tap <strong>Done</strong>.
-                  <span className="mt-1 block text-[11px] text-muted">
-                    Tip: Leave <strong>Safari web pages</strong> unchecked so
-                    Safari hands over the clean product link instead of webpage
-                    text.
-                  </span>
-                </li>
-
-                <li className="rounded-xl bg-surface-2/50 p-3.5">
-                  <strong className="mb-1.5 block text-fg">
-                    2. Add <code>Get Contents of URL</code> &amp; expand its
-                    settings
-                  </strong>
-                  <p className="text-muted">
-                    Tap <strong>Add Action</strong> → search{" "}
-                    <strong className="text-fg">Get Contents of URL</strong> and
-                    tap it. Paste this URL into the blue <strong>URL</strong>{" "}
-                    field, then tap the small <strong className="text-fg">&gt;</strong>{" "}
-                    arrow on the right side of the card to show Method, Headers,
-                    and Request Body:
-                  </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-bg px-2.5 py-2">
-                    <code className="min-w-0 flex-1 truncate text-fg">
-                      {quickAddEndpoint}
-                    </code>
-                    <CopyPill
-                      value={quickAddEndpoint}
-                      label="Copy URL"
-                      toastLabel="Endpoint URL"
-                    />
+              {iosShortcutUrl && (
+                <div className="space-y-3 rounded-xl border border-accent/35 bg-accent/5 p-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="space-y-1">
+                      <p className="text-sm font-bold text-fg">
+                        2. 1-Tap Install via Apple Shortcut
+                      </p>
+                      <p className="text-muted">
+                        Tap install on your iPhone, iPad, or Mac, then choose{" "}
+                        <strong>Set Up Shortcut</strong> and paste these two
+                        values into Apple&apos;s prompts:
+                      </p>
+                    </div>
+                    <a
+                      href={iosShortcutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-2.5 text-xs font-semibold text-accent-fg shadow-xs hover:bg-accent-hover"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Install Apple Shortcut
+                    </a>
                   </div>
-                </li>
 
-                <li className="rounded-xl bg-surface-2/50 p-3.5">
-                  <strong className="mb-1.5 block text-fg">
-                    3. Set Method to <code>POST</code> &amp; add your{" "}
-                    <code>Authorization</code> header
-                  </strong>
-                  <p className="text-muted">
-                    Tap <strong>Method</strong> (currently <code>GET</code>) and
-                    change it to <strong className="text-fg">POST</strong>. Next,
-                    tap <strong>Headers</strong> →{" "}
-                    <strong className="text-fg">Add new header</strong> and fill
-                    in the two boxes:
-                  </p>
-                  <div className="mt-2 space-y-1.5 rounded-lg border border-border bg-bg p-2.5">
+                  <div className="space-y-1.5 rounded-lg border border-accent/20 bg-surface/80 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        <span className="font-semibold text-muted">
-                          Key (left):
+                      <span className="min-w-0 flex-1">
+                        <span className="font-semibold text-fg">
+                          Prompt 1 — Wishdeck Quick-Add URL:
                         </span>{" "}
-                        <code className="rounded bg-surface-2 px-1.5 py-0.5 text-fg">
-                          Authorization
+                        <code className="break-all text-muted">
+                          {quickAddEndpoint}
                         </code>
                       </span>
                       <CopyPill
-                        value="Authorization"
-                        label="Copy Key"
-                        toastLabel="Header key"
+                        value={quickAddEndpoint}
+                        label="Copy Endpoint URL"
+                        toastLabel="Endpoint URL"
                       />
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-1.5">
-                      <span className="min-w-0 flex-1 truncate">
-                        <span className="font-semibold text-muted">
-                          Text (right):
+                      <span className="min-w-0 flex-1">
+                        <span className="font-semibold text-fg">
+                          Prompt 2 — Wishdeck Token:
                         </span>{" "}
-                        <code className="rounded bg-surface-2 px-1.5 py-0.5 text-fg">
-                          {mintedToken
-                            ? `Bearer ${mintedToken}`
-                            : "Bearer <your minted token>"}
-                        </code>
+                        {mintedToken ? (
+                          <code className="break-all font-mono text-fg">
+                            {`Bearer ${mintedToken}`}
+                          </code>
+                        ) : (
+                          <span className="text-muted">
+                            Mint a token in Step 1 above first
+                          </span>
+                        )}
                       </span>
-                      {mintedToken ? (
+                      {mintedToken && (
                         <CopyPill
                           value={`Bearer ${mintedToken}`}
-                          label="Copy Header"
-                          toastLabel="Authorization header value"
+                          label="Copy Bearer Token"
+                          toastLabel="Bearer token"
                           variant="accent"
-                        />
-                      ) : (
-                        <CopyPill
-                          value="Bearer "
-                          label='Copy "Bearer "'
-                          toastLabel="Bearer prefix"
                         />
                       )}
                     </div>
                   </div>
-                </li>
+                </div>
+              )}
 
-                <li className="rounded-xl bg-surface-2/50 p-3.5">
-                  <strong className="mb-1.5 block text-fg">
-                    4. Set the JSON Request Body
-                  </strong>
-                  <p className="text-muted">
-                    Keep <strong>Request Body</strong> set to{" "}
-                    <strong className="text-fg">JSON</strong> → tap{" "}
-                    <strong className="text-fg">Add new field</strong> → choose{" "}
-                    <strong className="text-fg">Text</strong>, then enter:
-                  </p>
-                  <div className="mt-2 space-y-1.5 rounded-lg border border-border bg-bg p-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        <span className="font-semibold text-muted">
-                          Key (left):
-                        </span>{" "}
-                        <code className="rounded bg-surface-2 px-1.5 py-0.5 text-fg">
-                          text
-                        </code>
-                      </span>
-                      <CopyPill
-                        value="text"
-                        label="Copy Key"
-                        toastLabel="JSON key"
-                      />
-                    </div>
-                    <div className="border-t border-border/60 pt-1.5 text-muted">
-                      <span className="font-semibold">Text (right):</span> Tap
-                      inside the box, then tap{" "}
-                      <strong className="text-fg">Shortcut Input</strong> on the
-                      suggestion bar above your keyboard{" "}
-                      <em>
-                        (or long-press the box → Select Variable → Shortcut Input)
-                      </em>
-                      .
-                    </div>
-                    {selectedListId && (
-                      <div className="space-y-1 border-t border-border/60 pt-1.5">
-                        <span className="block text-[11px] font-semibold text-accent">
-                          Optional 2nd Text row (pins target list selected below):
-                        </span>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span>
-                            <span className="font-semibold text-muted">Key:</span>{" "}
-                            <code className="rounded bg-surface-2 px-1.5 py-0.5 text-fg">
-                              listId
-                            </code>{" "}
-                            <span className="font-semibold text-muted">
-                              Text:
-                            </span>{" "}
-                            <code className="rounded bg-surface-2 px-1.5 py-0.5 text-fg">
-                              {selectedListId}
-                            </code>
-                          </span>
-                          <div className="flex gap-1.5">
-                            <CopyPill
-                              value="listId"
-                              label="Copy Key"
-                              toastLabel="listId key"
-                            />
-                            <CopyPill
-                              value={selectedListId}
-                              label="Copy ID"
-                              toastLabel="Target list ID"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </li>
-
-                <li className="rounded-xl bg-surface-2/50 p-3.5">
-                  <strong className="mb-1.5 block text-fg">
-                    5. Optional: Show a confirmation banner (2 separate actions)
-                  </strong>
-                  <ul className="space-y-1.5 text-muted">
-                    <li className="flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        • Add <strong className="text-fg">Get Dictionary Value</strong>{" "}
-                        → leave it set to{" "}
-                        <em>Get Value for Key in Contents of URL</em> → set{" "}
-                        <strong className="text-fg">Key</strong> to{" "}
-                        <code className="rounded bg-surface px-1.5 py-0.5 text-fg">
-                          message
-                        </code>
-                      </span>
-                      <CopyPill
-                        value="message"
-                        label="Copy Key"
-                        toastLabel="Response key"
-                      />
-                    </li>
-                    <li>
-                      • Add <strong className="text-fg">Show Notification</strong>{" "}
-                      → clear <em>Hello World</em>, then tap{" "}
-                      <strong className="text-fg">Dictionary Value</strong> above
-                      your keyboard{" "}
-                      <em>(optional: tap &gt; and set Title to Wishdeck)</em>.
-                    </li>
-                  </ul>
-                </li>
-
-                <li className="rounded-xl bg-surface-2/50 p-3.5">
-                  <strong className="mb-1 block text-fg">
-                    6. Rename &amp; test via Share Sheet
-                  </strong>
-                  Tap the shortcut name at the top → <strong>Rename</strong> →{" "}
-                  <strong>Save to Wishdeck</strong>. To test, open any product
-                  in Safari or Amazon, tap <strong>Share</strong> →{" "}
-                  <strong>Save to Wishdeck</strong> → tap{" "}
-                  <strong>Always Allow</strong> on iOS&apos;s one-time prompt.{" "}
-                  <em>
-                    (Do not test with the ▶ Play button inside Shortcuts — it
-                    runs with empty input.)
-                  </em>
-                </li>
-              </ol>
+              {iosShortcutUrl ? (
+                <details className="rounded-xl border border-border bg-surface-2/30 p-3.5">
+                  <summary className="cursor-pointer select-none font-semibold text-fg">
+                    Prefer to build it manually? Show step-by-step instructions
+                  </summary>
+                  <div className="mt-3">{manualBackgroundSteps}</div>
+                </details>
+              ) : (
+                manualBackgroundSteps
+              )}
 
               <div className="flex flex-wrap items-center gap-2">
                 <label htmlFor="tool-default-list" className="text-muted">

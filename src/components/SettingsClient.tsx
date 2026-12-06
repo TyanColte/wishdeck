@@ -400,24 +400,46 @@ export function SettingsClient({
           </form>
 
           {newRawToken && (
-            <div className="space-y-1.5 rounded-xl border border-purchased/40 bg-purchased-soft p-3.5 text-xs">
+            <div className="space-y-2 rounded-xl border border-purchased/40 bg-purchased-soft p-3.5 text-xs">
               <p className="font-semibold text-fg">
-                New token created (shown only once):
+                New token created (shown only once — includes{" "}
+                <code>Bearer </code> for Shortcuts Authorization header):
               </p>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 truncate rounded-lg bg-surface px-2.5 py-1.5 font-mono text-fg">
-                  {newRawToken}
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded-lg bg-surface px-2.5 py-1.5 font-mono text-fg">
+                  {`Bearer ${newRawToken}`}
                 </code>
                 <button
                   type="button"
                   onClick={async () => {
-                    await navigator.clipboard.writeText(newRawToken);
-                    toast("Token copied!", "success");
+                    try {
+                      await navigator.clipboard.writeText(
+                        `Bearer ${newRawToken}`
+                      );
+                      toast("Bearer token copied!", "success");
+                    } catch {
+                      toast("Please select and copy manually", "error");
+                    }
                   }}
                   className="inline-flex items-center gap-1 rounded-lg bg-purchased px-3 py-1.5 font-semibold text-white"
                 >
                   <Copy className="h-3.5 w-3.5" />
-                  Copy
+                  Copy Bearer Token
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(newRawToken);
+                      toast("Raw token copied!", "success");
+                    } catch {
+                      toast("Please select and copy manually", "error");
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 font-semibold text-fg hover:bg-surface-2"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy Raw
                 </button>
               </div>
             </div>

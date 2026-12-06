@@ -88,10 +88,10 @@ Persistent SQLite data (`wishdeck.db`) and cached/uploaded product thumbnails (`
 
 Once signed in, open **`/tools`** in Wishdeck for:
 - **Android PWA** installation and native Share Sheet auto-add
-- **Apple Shortcuts** step-by-step setup (silent background `POST /api/quick-add` with a personal `wd_...` token, or `/share` URL)
+- **Apple Shortcuts** 1-tap iCloud Shortcut installer with Import Questions (or manual silent `POST /api/quick-add` / `/share` setup)
 - **Desktop Bookmarklet** auto-closing popup for one-click saves (including anti-bot stores like Etsy — uses whichever account is signed into that browser)
 
-Optional 1-tap Apple Shortcut install button: set `IOS_SHORTCUT_URL=https://www.icloud.com/shortcuts/...` in `.env` pointing to an Apple-signed iCloud Shortcut configured with Import Questions for your Endpoint URL and API token.
+`/tools` includes a built-in generic Apple iCloud Shortcut link by default. Admins can set `IOS_SHORTCUT_URL` in `.env` to override it with a custom `https://` shortcut URL, or `IOS_SHORTCUT_URL=none` to hide the 1-tap installer.
 
 ---
 

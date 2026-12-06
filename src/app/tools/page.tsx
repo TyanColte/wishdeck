@@ -6,7 +6,7 @@ import {
   listApiTokens,
   sanitizeOriginFromHeaders,
 } from "@/lib/auth";
-import { sanitizeShortcutImportUrl } from "@/lib/bookmarklet";
+import { resolveShortcutImportUrl } from "@/lib/bookmarklet";
 import {
   getOwnedListOptions,
   resolveQuickAddTargetFromOptions,
@@ -28,7 +28,7 @@ export default async function ToolsPage() {
       hdrs.get("x-forwarded-host") || hdrs.get("host"),
       "http://localhost:3000"
     );
-  const iosShortcutUrl = sanitizeShortcutImportUrl(process.env.IOS_SHORTCUT_URL);
+  const iosShortcutUrl = resolveShortcutImportUrl(process.env.IOS_SHORTCUT_URL);
 
   const ownedLists = getOwnedListOptions(user.id);
   const tokens = listApiTokens(user.id);
