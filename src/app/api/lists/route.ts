@@ -4,17 +4,27 @@ import { createId, createShareSlug, getDb, nowIso } from "@/lib/db";
 import {
   handleRouteError,
   jsonError,
+  noStoreJson,
+  optString,
   VALID_ACCENTS,
   VALID_OCCASIONS,
+  VALID_PRIORITY_MODES,
+  VALID_SHARED_VIEW_PREFERENCES,
   VALID_VISIBILITIES,
 } from "@/lib/http";
-import type { AccentColor, OccasionType, Visibility } from "@/lib/types";
+import type {
+  AccentColor,
+  OccasionType,
+  PriorityMode,
+  SharedViewPreference,
+  Visibility,
+} from "@/lib/types";
 import { getUserListsOverview, mapListRow } from "@/lib/wishlist-service";
 
 export async function GET() {
   const user = await getCurrentUser();
   if (!user) return jsonError("Authentication required", 401);
-  return NextResponse.json(getUserListsOverview(user.id));
+  return noStoreJson(getUserListsOverview(user.id));
 }
 
 export async function POST(request: Request) {
@@ -22,42 +32,56 @@ export async function POST(request: Request) {
     const user = await getCurrentUser();
     if (!user) return jsonError("Authentication required", 401);
 
-    const body = (await request.json()) as {
-      title?: string;
-      description?: string;
-      occasion?: OccasionType;
-      eventDate?: string | null;
-      accentColor?: AccentColor;
-      visibility?: Visibility;
-      surpriseMode?: boolean;
-      allowGuestClaims?: boolean;
-    };
+    const rawBody: unknown = await request.json();
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return jsonError("Invalid JSON request body", 400);
+    }
+    const body = rawBody as Record<string, unknown>;
 
-    const title = (body.title || "").trim().slice(0, 120);
+    const title = (optString(body.title) || "").trim().slice(0, 120);
     if (!title) {
       return jsonError("List title is required", 400);
     }
 
-    const description = (body.description || "").trim().slice(0, 600);
+    const description = (optString(body.description) || "").trim().slice(0, 600);
+    const occasionInput = optString(body.occasion) as OccasionType | undefined;
     const occasion: OccasionType =
-      body.occasion && VALID_OCCASIONS.has(body.occasion)
-        ? body.occasion
+      occasionInput && VALID_OCCASIONS.has(occasionInput)
+        ? occasionInput
         : "general";
+    const accentInput = optString(body.accentColor) as AccentColor | undefined;
     const accentColor: AccentColor =
-      body.accentColor && VALID_ACCENTS.has(body.accentColor)
-        ? body.accentColor
+      accentInput && VALID_ACCENTS.has(accentInput)
+        ? accentInput
         : "cobalt";
+    const visibilityInput = optString(body.visibility) as Visibility | undefined;
     const visibility: Visibility =
-      body.visibility && VALID_VISIBILITIES.has(body.visibility)
-        ? body.visibility
+      visibilityInput && VALID_VISIBILITIES.has(visibilityInput)
+        ? visibilityInput
         : "unlisted";
+    const eventDateInput = optString(body.eventDate);
     const eventDate =
-      body.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(body.eventDate)
-        ? body.eventDate
+      eventDateInput && /^\d{4}-\d{2}-\d{2}$/.test(eventDateInput)
+        ? eventDateInput
         : null;
     const surpriseMode = body.surpriseMode === undefined ? true : Boolean(body.surpriseMode);
     const allowGuestClaims =
       body.allowGuestClaims === undefined ? true : Boolean(body.allowGuestClaims);
+    const priorityModeInput = optString(body.priorityMode) as
+      | PriorityMode
+      | undefined;
+    const priorityMode: PriorityMode =
+      priorityModeInput && VALID_PRIORITY_MODES.has(priorityModeInput)
+        ? priorityModeInput
+        : "tiers";
+    const sharedViewPrefInput = optString(body.sharedViewPreference) as
+      | SharedViewPreference
+      | undefined;
+    const sharedViewPreference: SharedViewPreference =
+      sharedViewPrefInput &&
+      VALID_SHARED_VIEW_PREFERENCES.has(sharedViewPrefInput)
+        ? sharedViewPrefInput
+        : "none";
 
     const id = createId();
     const shareSlug = createShareSlug();
@@ -65,8 +89,8 @@ export async function POST(request: Request) {
     const db = getDb();
 
     db.prepare(
-      `INSERT INTO lists (id, owner_id, title, description, occasion, event_date, accent_color, visibility, share_slug, surprise_mode, allow_guest_claims, created_at, updated_at, last_active_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO lists (id, owner_id, title, description, occasion, event_date, accent_color, visibility, share_slug, surprise_mode, allow_guest_claims, priority_mode, shared_view_preference, created_at, updated_at, last_active_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       user.id,
@@ -79,6 +103,8 @@ export async function POST(request: Request) {
       shareSlug,
       surpriseMode ? 1 : 0,
       allowGuestClaims ? 1 : 0,
+      priorityMode,
+      sharedViewPreference,
       now,
       now,
       now

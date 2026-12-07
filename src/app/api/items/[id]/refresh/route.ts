@@ -1,11 +1,14 @@
-import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb, nowIso } from "@/lib/db";
-import { checkRateLimit, handleRouteError, jsonError } from "@/lib/http";
+import {
+  checkRateLimit,
+  handleRouteError,
+  jsonError,
+  noStoreJson,
+} from "@/lib/http";
 import { cacheRemoteImage, cleanupUnusedImages } from "@/lib/images";
 import { scrapeUrl } from "@/lib/scraper";
-import type { ItemPriority } from "@/lib/types";
-import { mapItemRow } from "@/lib/wishlist-service";
+import { type ItemRow, serializeItemForOwner } from "@/lib/wishlist-service";
 
 export async function POST(
   _request: Request,
@@ -28,26 +31,7 @@ export async function POST(
          JOIN lists l ON l.id = i.list_id
          WHERE i.id = ?`
       )
-      .get(id) as
-      | {
-          id: string;
-          list_id: string;
-          owner_id: string;
-          title: string;
-          url: string;
-          image_url: string;
-          price_text: string;
-          price_cents: number | null;
-          currency: string;
-          store_name: string;
-          notes: string;
-          quantity: number;
-          priority: ItemPriority;
-          sort_order: number;
-          created_at: string;
-          updated_at: string;
-        }
-      | undefined;
+      .get(id) as (ItemRow & { owner_id: string }) | undefined;
 
     if (!existing) return jsonError("Item not found", 404);
     if (existing.owner_id !== user.id) return jsonError("Forbidden", 403);
@@ -57,8 +41,8 @@ export async function POST(
 
     const scraped = await scrapeUrl(existing.url);
     if (scraped.partial && !scraped.imageUrl && scraped.priceCents === null) {
-      return NextResponse.json({
-        item: mapItemRow(existing),
+      return noStoreJson({
+        item: serializeItemForOwner(existing, user),
         refreshed: false,
         partial: true,
         message:
@@ -76,7 +60,10 @@ export async function POST(
     let oldImageToCleanup = "";
     if (scraped.imageUrl) {
       const cached = await cacheRemoteImage(scraped.imageUrl);
-      if (cached && cached !== existing.image_url) {
+      const keepLocalInsteadOfRemote =
+        existing.image_url.startsWith("/api/images/") &&
+        !cached.startsWith("/api/images/");
+      if (cached && cached !== existing.image_url && !keepLocalInsteadOfRemote) {
         oldImageToCleanup = existing.image_url;
         nextImage = cached;
       }
@@ -120,9 +107,9 @@ export async function POST(
 
     const updated = db
       .prepare("SELECT * FROM items WHERE id = ?")
-      .get(id) as never;
-    return NextResponse.json({
-      item: mapItemRow(updated),
+      .get(id) as ItemRow;
+    return noStoreJson({
+      item: serializeItemForOwner(updated, user),
       refreshed: true,
       partial: scraped.partial,
     });

@@ -1,4 +1,12 @@
+import type {
+  ItemPriority,
+  PriorityMode,
+  SharedViewPreference,
+} from "@/lib/types";
 import { inferStoreName } from "@/lib/url-extract";
+
+export type ItemSortMode = "custom" | "priority" | "price_asc" | "price_desc";
+export type ItemGroupMode = "none" | "shop" | "priority";
 
 export interface ShopGroup<T> {
   key: string;
@@ -7,6 +15,32 @@ export interface ShopGroup<T> {
   totalCents: number | null;
   currency: string | null;
 }
+
+export interface PriorityGroup<T> {
+  key: ItemPriority;
+  label: string;
+  items: T[];
+  totalCents: number | null;
+  currency: string | null;
+}
+
+export const PRIORITY_TIER_ORDER: ItemPriority[] = [
+  "must_have",
+  "normal",
+  "low",
+];
+
+export const PRIORITY_TIER_RANK: Record<ItemPriority, number> = {
+  must_have: 0,
+  normal: 1,
+  low: 2,
+};
+
+export const PRIORITY_TIER_LABELS: Record<ItemPriority, string> = {
+  must_have: "Must Have",
+  normal: "Normal",
+  low: "Nice to Have",
+};
 
 export interface ListTotalSummary {
   totalCents: number | null;
@@ -153,4 +187,160 @@ export function groupItemsByShop<T extends GroupableItem>(
   });
 
   return groups;
+}
+
+/**
+ * Maps each item ID to its 1-based canonical rank in the owner's full list order.
+ */
+export function buildRankMap<T extends { id: string }>(
+  items: T[]
+): Map<string, number> {
+  const rankById = new Map<string, number>();
+  for (let i = 0; i < items.length; i++) {
+    rankById.set(items[i].id, i + 1);
+  }
+  return rankById;
+}
+
+function compareRank(
+  aId: string,
+  bId: string,
+  rankById: Map<string, number>
+): number {
+  return (
+    (rankById.get(aId) ?? Number.MAX_SAFE_INTEGER) -
+    (rankById.get(bId) ?? Number.MAX_SAFE_INTEGER)
+  );
+}
+
+/**
+ * Returns a newly sorted copy of items for display in owner or shared views.
+ */
+export function sortItemsForDisplay<
+  T extends { id: string; priority: ItemPriority; priceCents: number | null },
+>(
+  items: T[],
+  options: {
+    sortMode: ItemSortMode;
+    priorityMode: PriorityMode;
+    rankById: Map<string, number>;
+    preferPriorityInShop?: boolean;
+  }
+): T[] {
+  const { sortMode, priorityMode, rankById, preferPriorityInShop } = options;
+  const copy = [...items];
+
+  if (
+    preferPriorityInShop &&
+    sortMode !== "price_asc" &&
+    sortMode !== "price_desc"
+  ) {
+    return copy.sort((a, b) => {
+      if (priorityMode === "tiers") {
+        const tierDiff =
+          PRIORITY_TIER_RANK[a.priority] - PRIORITY_TIER_RANK[b.priority];
+        if (tierDiff !== 0) return tierDiff;
+      }
+      return compareRank(a.id, b.id, rankById);
+    });
+  }
+
+  return copy.sort((a, b) => {
+    if (sortMode === "priority") {
+      const tierDiff =
+        PRIORITY_TIER_RANK[a.priority] - PRIORITY_TIER_RANK[b.priority];
+      if (tierDiff !== 0) return tierDiff;
+      return compareRank(a.id, b.id, rankById);
+    }
+
+    if (sortMode === "price_asc" || sortMode === "price_desc") {
+      const priceDiff =
+        sortMode === "price_asc"
+          ? (a.priceCents ?? Number.MAX_SAFE_INTEGER) -
+            (b.priceCents ?? Number.MAX_SAFE_INTEGER)
+          : (b.priceCents ?? -1) - (a.priceCents ?? -1);
+      if (priceDiff !== 0) return priceDiff;
+      if (priorityMode === "tiers") {
+        const tierDiff =
+          PRIORITY_TIER_RANK[a.priority] - PRIORITY_TIER_RANK[b.priority];
+        if (tierDiff !== 0) return tierDiff;
+      }
+      return compareRank(a.id, b.id, rankById);
+    }
+
+    return compareRank(a.id, b.id, rankById);
+  });
+}
+
+/**
+ * Groups items into fixed Must Have -> Normal -> Nice to Have buckets, omitting empty tiers.
+ */
+export function groupItemsByPriority<
+  T extends GroupableItem & { priority: ItemPriority },
+>(items: T[]): PriorityGroup<T>[] {
+  const buckets: Record<ItemPriority, T[]> = {
+    must_have: [],
+    normal: [],
+    low: [],
+  };
+
+  for (const item of items) {
+    const key: ItemPriority =
+      item.priority === "must_have" || item.priority === "low"
+        ? item.priority
+        : "normal";
+    buckets[key].push(item);
+  }
+
+  const groups: PriorityGroup<T>[] = [];
+  for (const key of PRIORITY_TIER_ORDER) {
+    const bucketItems = buckets[key];
+    if (bucketItems.length === 0) continue;
+    const summary = computeItemsTotal(bucketItems);
+    groups.push({
+      key,
+      label: PRIORITY_TIER_LABELS[key],
+      items: bucketItems,
+      totalCents: summary.totalCents,
+      currency: summary.currency,
+    });
+  }
+
+  return groups;
+}
+
+/**
+ * Resolves the initial sort/grouping state and human label for an owner's preferred shared view.
+ */
+export function getPreferredSharedView(
+  priorityMode: PriorityMode,
+  pref: SharedViewPreference
+): { sortMode: ItemSortMode; groupMode: ItemGroupMode; label: string } {
+  if (pref === "priority") {
+    return priorityMode === "numerical"
+      ? {
+          sortMode: "custom",
+          groupMode: "none",
+          label: "By Numerical Priority",
+        }
+      : {
+          sortMode: "priority",
+          groupMode: "priority",
+          label: "By Priority Category",
+        };
+  }
+
+  if (pref === "shop") {
+    return {
+      sortMode: priorityMode === "numerical" ? "custom" : "priority",
+      groupMode: "shop",
+      label: "By Store",
+    };
+  }
+
+  return {
+    sortMode: "custom",
+    groupMode: "none",
+    label: "No Preference",
+  };
 }

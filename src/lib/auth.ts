@@ -72,7 +72,10 @@ export async function shouldUseSecureCookie(): Promise<boolean> {
   if (mode === "false" || mode === "0") return false;
   try {
     const hdrs = await headers();
-    const proto = hdrs.get("x-forwarded-proto")?.toLowerCase();
+    const proto = (hdrs.get("x-forwarded-proto") || "")
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
     if (proto === "https") return true;
     if (proto === "http") return false;
     const host = (hdrs.get("host") || "").toLowerCase();
@@ -356,7 +359,12 @@ export async function getRequestUser(request: Request): Promise<User | null> {
 export function sanitizeNextPath(next: string | null | undefined): string {
   if (!next) return "/";
   const trimmed = next.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\") ||
+    /[\u0000-\u001F\u007F\\]/.test(trimmed)
+  ) {
     return "/";
   }
   return trimmed;

@@ -1,12 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import {
   Check,
-  CheckCircle2,
-  Clock,
   ExternalLink,
-  Gift,
   GripVertical,
   Loader2,
   Minus,
@@ -20,6 +17,11 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { ClaimStatusBadge } from "@/components/ListViewHelpers";
+import {
+  PriorityBadge,
+  type PriorityBadgeMode,
+} from "@/components/PriorityBadge";
 import type { ItemPriority, SerializedItem } from "@/lib/types";
 
 export interface QuickPatchPayload {
@@ -36,6 +38,10 @@ interface ItemListRowProps {
   isOwner: boolean;
   claimsHidden: boolean;
   canClaim: boolean;
+  priorityBadgeMode?: PriorityBadgeMode;
+  priorityRank?: number;
+  hideTierPriorityInput?: boolean;
+  reorderModeLabel?: string;
   canDrag?: boolean;
   isDragging?: boolean;
   rowRef?: (el: HTMLDivElement | null) => void;
@@ -58,11 +64,15 @@ interface ItemListRowProps {
   onReleaseClaim?: (itemId: string, claimId: string) => Promise<void>;
 }
 
-export function ItemListRow({
+export const ItemListRow = memo(function ItemListRow({
   item,
   isOwner,
   claimsHidden,
   canClaim,
+  priorityBadgeMode = "tiers",
+  priorityRank,
+  hideTierPriorityInput = false,
+  reorderModeLabel = "Custom Order",
   canDrag = false,
   isDragging = false,
   rowRef,
@@ -123,14 +133,17 @@ export function ItemListRow({
     if (!onQuickPatch || !draftTitle.trim()) return;
     setSavingInline(true);
     try {
-      const ok = await onQuickPatch(item.id, {
+      const patch: QuickPatchPayload = {
         title: draftTitle.trim(),
         priceText: draftPrice.trim(),
         storeName: draftStore.trim(),
         quantity: draftQty,
-        priority: draftPriority,
         notes: draftNotes.trim(),
-      });
+      };
+      if (!hideTierPriorityInput) {
+        patch.priority = draftPriority;
+      }
+      const ok = await onQuickPatch(item.id, patch);
       if (ok) {
         setInlineEditing(false);
       }
@@ -213,23 +226,29 @@ export function ItemListRow({
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-            <div className="sm:col-span-3">
-              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted">
-                Priority
-              </label>
-              <select
-                value={draftPriority}
-                onChange={(e) =>
-                  setDraftPriority(e.target.value as ItemPriority)
-                }
-                className="w-full rounded-xl border border-border bg-bg px-3 py-1.5 text-xs font-medium text-fg"
-              >
-                <option value="normal">Normal</option>
-                <option value="must_have">Must Have ★</option>
-                <option value="low">Nice to Have</option>
-              </select>
-            </div>
-            <div className="sm:col-span-9">
+            {!hideTierPriorityInput && (
+              <div className="sm:col-span-3">
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted">
+                  Priority
+                </label>
+                <select
+                  value={draftPriority}
+                  onChange={(e) =>
+                    setDraftPriority(e.target.value as ItemPriority)
+                  }
+                  className="w-full rounded-xl border border-border bg-bg px-3 py-1.5 text-xs font-medium text-fg"
+                >
+                  <option value="normal">Normal</option>
+                  <option value="must_have">Must Have ★</option>
+                  <option value="low">Nice to Have</option>
+                </select>
+              </div>
+            )}
+            <div
+              className={
+                hideTierPriorityInput ? "sm:col-span-12" : "sm:col-span-9"
+              }
+            >
               <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted">
                 Notes
               </label>
@@ -323,7 +342,7 @@ export function ItemListRow({
             title={
               canDrag
                 ? "Drag to reorder (or use Arrow Up / Down keys)"
-                : "Switch sort to Custom Order to drag & reorder"
+                : `Switch sort to ${reorderModeLabel} to drag & reorder`
             }
             aria-label={`Reorder ${item.title}. Drag or use Up and Down arrow keys to move.`}
             className={`drag-handle flex h-10 w-8 shrink-0 items-center justify-center rounded-xl transition ${
@@ -357,12 +376,12 @@ export function ItemListRow({
         {/* Title, Meta, Notes */}
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            {item.priority === "must_have" && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-fg">
-                <Star className="h-2.5 w-2.5 fill-current" />
-                Must Have
-              </span>
-            )}
+            <PriorityBadge
+              priority={item.priority}
+              mode={priorityBadgeMode}
+              rank={priorityRank}
+              variant="inline"
+            />
             <h3 className="truncate text-sm font-semibold text-fg">
               {item.title}
             </h3>
@@ -375,30 +394,7 @@ export function ItemListRow({
             <span>{item.storeName || "Link"}</span>
             {item.quantity > 1 && <span>· Qty {item.quantity}</span>}
 
-            {summary && (
-              <>
-                {summary.status === "purchased" ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-purchased-soft px-2 py-0.5 text-[11px] font-semibold text-purchased">
-                    <CheckCircle2 className="h-3 w-3" />
-                    Purchased
-                  </span>
-                ) : summary.status === "reserved" ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-reserved-soft px-2 py-0.5 text-[11px] font-semibold text-reserved">
-                    <Clock className="h-3 w-3" />
-                    Reserved
-                  </span>
-                ) : summary.status === "partial" ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-reserved-soft px-2 py-0.5 text-[11px] font-semibold text-reserved">
-                    <Gift className="h-3 w-3" />
-                    {summary.remaining} left
-                  </span>
-                ) : (
-                  <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted">
-                    Available
-                  </span>
-                )}
-              </>
-            )}
+            {summary && <ClaimStatusBadge summary={summary} size="sm" />}
           </div>
 
           {item.notes && (
@@ -439,33 +435,35 @@ export function ItemListRow({
         {/* Owner Quick-Edit Tools */}
         {isOwner && onQuickPatch && (
           <>
-            <button
-              type="button"
-              onClick={() =>
-                onQuickPatch(item.id, {
-                  priority:
-                    item.priority === "must_have" ? "normal" : "must_have",
-                })
-              }
-              title={
-                item.priority === "must_have"
-                  ? "Remove Must Have star"
-                  : "Mark as Must Have"
-              }
-              aria-label="Toggle Must Have priority"
-              aria-pressed={item.priority === "must_have"}
-              className={`rounded-xl border px-2 py-1.5 transition ${
-                item.priority === "must_have"
-                  ? "border-accent/40 bg-accent-soft text-accent"
-                  : "border-border text-muted hover:bg-surface-2 hover:text-fg"
-              }`}
-            >
-              <Star
-                className={`h-3.5 w-3.5 ${
-                  item.priority === "must_have" ? "fill-current" : ""
+            {!hideTierPriorityInput && (
+              <button
+                type="button"
+                onClick={() =>
+                  onQuickPatch(item.id, {
+                    priority:
+                      item.priority === "must_have" ? "normal" : "must_have",
+                  })
+                }
+                title={
+                  item.priority === "must_have"
+                    ? "Remove Must Have star"
+                    : "Mark as Must Have"
+                }
+                aria-label="Toggle Must Have priority"
+                aria-pressed={item.priority === "must_have"}
+                className={`rounded-xl border px-2 py-1.5 transition ${
+                  item.priority === "must_have"
+                    ? "border-accent/40 bg-accent-soft text-accent"
+                    : "border-border text-muted hover:bg-surface-2 hover:text-fg"
                 }`}
-              />
-            </button>
+              >
+                <Star
+                  className={`h-3.5 w-3.5 ${
+                    item.priority === "must_have" ? "fill-current" : ""
+                  }`}
+                />
+              </button>
+            )}
 
             <div
               className="inline-flex items-center rounded-xl border border-border bg-bg"
@@ -632,4 +630,4 @@ export function ItemListRow({
       </div>
     </div>
   );
-}
+});

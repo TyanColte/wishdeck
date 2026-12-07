@@ -1,28 +1,43 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
   Check,
   CheckCircle2,
-  Clock,
   ExternalLink,
-  Gift,
+  GripVertical,
   Pencil,
   RefreshCw,
   ShoppingBag,
-  Star,
   Trash2,
   Undo2,
 } from "lucide-react";
-import type { ClaimSummary, SerializedItem } from "@/lib/types";
+import { ClaimStatusBadge } from "@/components/ListViewHelpers";
+import {
+  PriorityBadge,
+  type PriorityBadgeMode,
+} from "@/components/PriorityBadge";
+import type { SerializedItem } from "@/lib/types";
 
 interface ItemCardProps {
   item: SerializedItem;
   isOwner: boolean;
   claimsHidden: boolean;
   canClaim: boolean;
+  priorityBadgeMode?: PriorityBadgeMode;
+  priorityRank?: number;
+  canDrag?: boolean;
+  isDragging?: boolean;
+  reorderModeLabel?: string;
+  cardRef?: (el: HTMLElement | null) => void;
+  handleRef?: (el: HTMLButtonElement | null) => void;
+  onDragHandlePointerDown?: (
+    e: React.PointerEvent<HTMLButtonElement>,
+    itemId: string
+  ) => void;
+  onKeyboardMove?: (itemId: string, direction: "up" | "down") => void;
   isFirst?: boolean;
   isLast?: boolean;
   isRefreshing?: boolean;
@@ -35,43 +50,20 @@ interface ItemCardProps {
   onReleaseClaim?: (itemId: string, claimId: string) => Promise<void>;
 }
 
-function StatusBadge({ summary }: { summary: ClaimSummary }) {
-  if (summary.status === "purchased") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-purchased-soft px-2.5 py-0.5 text-xs font-semibold text-purchased">
-        <CheckCircle2 className="h-3.5 w-3.5" />
-        Purchased
-      </span>
-    );
-  }
-  if (summary.status === "reserved") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-reserved-soft px-2.5 py-0.5 text-xs font-semibold text-reserved">
-        <Clock className="h-3.5 w-3.5" />
-        Reserved
-      </span>
-    );
-  }
-  if (summary.status === "partial") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-reserved-soft px-2.5 py-0.5 text-xs font-semibold text-reserved">
-        <Gift className="h-3.5 w-3.5" />
-        {summary.remaining} left
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-medium text-muted">
-      Available
-    </span>
-  );
-}
-
-export function ItemCard({
+export const ItemCard = memo(function ItemCard({
   item,
   isOwner,
   claimsHidden,
   canClaim,
+  priorityBadgeMode = "tiers",
+  priorityRank,
+  canDrag = false,
+  isDragging = false,
+  reorderModeLabel = "Custom Order",
+  cardRef,
+  handleRef,
+  onDragHandlePointerDown,
+  onKeyboardMove,
   isFirst,
   isLast,
   isRefreshing = false,
@@ -104,9 +96,12 @@ export function ItemCard({
 
   return (
     <article
-      className={`group flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm transition hover:shadow-md ${
-        isFullyClaimed && !isOwner ? "bg-surface/85" : ""
-      }`}
+      ref={cardRef}
+      className={`@container group flex flex-col overflow-hidden rounded-2xl border bg-surface shadow-sm transition ${
+        isDragging
+          ? "relative z-20 scale-[1.01] border-accent shadow-lg ring-2 ring-accent/25"
+          : "border-border hover:shadow-md"
+      } ${isFullyClaimed && !isOwner ? "bg-surface/85" : ""}`}
     >
       {/* Image Area */}
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-surface-2">
@@ -133,16 +128,20 @@ export function ItemCard({
         )}
 
         {/* Top-left priority pill */}
-        {item.priority === "must_have" && (
-          <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-fg shadow-sm">
-            <Star className="h-3 w-3 fill-current" />
-            Must Have
-          </span>
+        {priorityBadgeMode !== "hidden" && (
+          <div className="absolute top-2 left-2 @[230px]:top-2.5 @[230px]:left-2.5">
+            <PriorityBadge
+              priority={item.priority}
+              mode={priorityBadgeMode}
+              rank={priorityRank}
+              variant="overlay"
+            />
+          </div>
         )}
 
         {/* Top-right price pill */}
         {item.priceText && (
-          <span className="absolute top-2.5 right-2.5 rounded-full border border-border/80 bg-surface/92 px-2.5 py-1 text-xs font-bold text-fg shadow-sm backdrop-blur-sm">
+          <span className="absolute top-2 right-2 rounded-full border border-border/80 bg-surface/92 px-2 py-0.5 text-[11px] font-bold text-fg shadow-sm backdrop-blur-sm @[230px]:top-2.5 @[230px]:right-2.5 @[230px]:px-2.5 @[230px]:py-1 @[230px]:text-xs">
             {item.priceText}
           </span>
         )}
@@ -157,17 +156,17 @@ export function ItemCard({
       </div>
 
       {/* Content */}
-      <div className="flex flex-1 flex-col gap-3 p-4">
+      <div className="flex flex-1 flex-col gap-2.5 p-3 @[230px]:gap-3 @[230px]:p-4">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <span className="text-xs font-medium text-muted">
               {item.storeName || "Link"}
               {item.quantity > 1 && ` · Qty ${item.quantity}`}
             </span>
-            {summary && <StatusBadge summary={summary} />}
+            {summary && <ClaimStatusBadge summary={summary} />}
           </div>
 
-          <h3 className="line-clamp-2 text-base leading-snug font-semibold text-fg">
+          <h3 className="line-clamp-2 text-sm leading-snug font-semibold text-fg @[230px]:text-base">
             {item.title}
           </h3>
 
@@ -279,8 +278,44 @@ export function ItemCard({
 
           {/* Owner edit/move/delete controls */}
           {isOwner && (
-            <div className="flex items-center justify-between gap-1 border-t border-border/70 pt-2">
-              <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border/70 pt-2">
+              <div className="flex items-center gap-0.5 @[230px]:gap-1">
+                {onDragHandlePointerDown && (
+                  <button
+                    ref={handleRef}
+                    type="button"
+                    disabled={!canDrag}
+                    data-dragging={isDragging ? "true" : "false"}
+                    onPointerDown={(e) => {
+                      if (canDrag) {
+                        onDragHandlePointerDown(e, item.id);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (!canDrag || !onKeyboardMove) return;
+                      if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+                        e.preventDefault();
+                        onKeyboardMove(item.id, "up");
+                      } else if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+                        e.preventDefault();
+                        onKeyboardMove(item.id, "down");
+                      }
+                    }}
+                    title={
+                      canDrag
+                        ? "Drag to reorder (or use arrow keys)"
+                        : `Switch sort to ${reorderModeLabel} to drag & reorder`
+                    }
+                    aria-label={`Reorder ${item.title}. Drag or use arrow keys to move.`}
+                    className={`drag-handle rounded-lg p-1.5 transition ${
+                      canDrag
+                        ? "text-muted hover:bg-surface-2 hover:text-fg"
+                        : "cursor-not-allowed text-muted/35"
+                    }`}
+                  >
+                    <GripVertical className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 {onMove && (
                   <>
                     <button
@@ -307,7 +342,7 @@ export function ItemCard({
                 )}
               </div>
 
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-0.5 @[230px]:gap-1">
                 {onRefresh && item.url && (
                   <button
                     type="button"
@@ -320,17 +355,18 @@ export function ItemCard({
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`}
                     />
-                    Fix Match
+                    <span className="hidden @[250px]:inline">Fix Match</span>
                   </button>
                 )}
                 {onEdit && (
                   <button
                     type="button"
                     onClick={() => onEdit(item)}
-                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-surface-2 hover:text-fg"
+                    aria-label={`Edit ${item.title}`}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted transition hover:bg-surface-2 hover:text-fg @[250px]:px-2.5"
                   >
                     <Pencil className="h-3.5 w-3.5" />
-                    Edit
+                    <span className="hidden @[250px]:inline">Edit</span>
                   </button>
                 )}
                 {onDelete &&
@@ -371,4 +407,4 @@ export function ItemCard({
       </div>
     </article>
   );
-}
+});

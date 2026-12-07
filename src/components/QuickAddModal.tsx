@@ -16,6 +16,7 @@ import { ModalDialog } from "@/components/ModalDialog";
 import { useToast } from "@/components/ToastProvider";
 import type {
   ItemPriority,
+  PriorityMode,
   ScrapedMetadata,
   SerializedItem,
   WishlistSummary,
@@ -26,6 +27,7 @@ interface QuickAddModalProps {
   onClose: () => void;
   lists?: WishlistSummary[];
   defaultListId?: string;
+  priorityMode?: PriorityMode;
   editItem?: SerializedItem | null;
   initialUrl?: string;
   initialTitle?: string;
@@ -37,6 +39,7 @@ export function QuickAddModal({
   onClose,
   lists,
   defaultListId,
+  priorityMode,
   editItem,
   initialUrl,
   initialTitle,
@@ -63,6 +66,8 @@ export function QuickAddModal({
   const listsRef = useRef(lists);
   listsRef.current = lists;
   const scrapeAbortRef = useRef<AbortController | null>(null);
+  const prevOpenRef = useRef(false);
+  const prevEditItemIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -147,12 +152,28 @@ export function QuickAddModal({
   );
 
   useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    const prevEditId = prevEditItemIdRef.current;
+    const nextEditId = editItem?.id ?? null;
+
     if (!open) {
+      prevOpenRef.current = false;
+      prevEditItemIdRef.current = null;
       scrapeAbortRef.current?.abort();
       scrapeAbortRef.current = null;
       setScraping(false);
       return;
     }
+
+    const justOpened = !wasOpen;
+    const editItemChangedWhileOpen = wasOpen && nextEditId !== prevEditId;
+    prevOpenRef.current = true;
+    prevEditItemIdRef.current = nextEditId;
+
+    if (!justOpened && !editItemChangedWhileOpen) {
+      return;
+    }
+
     setScrapeWarning("");
 
     if (editItem) {
@@ -185,6 +206,12 @@ export function QuickAddModal({
     }
   }, [open, editItem, defaultListId, initialUrl, initialTitle, runScrape]);
 
+  const activePriorityMode: PriorityMode =
+    priorityMode ??
+    lists?.find((l) => l.id === (editItem ? editItem.listId : targetListId))
+      ?.priorityMode ??
+    "tiers";
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -192,31 +219,73 @@ export function QuickAddModal({
       return;
     }
     const listId = editItem ? editItem.listId : targetListId;
-    if (!listId) {
+    if (editItem && !listId) {
       toast("Please choose a destination wishlist", "error");
       return;
     }
 
     setSaving(true);
     try {
+      if (!editItem && !targetListId) {
+        const quickAddPayload: Record<string, unknown> = {
+          title: title.trim(),
+          url: url.trim() || undefined,
+          imageUrl: imageUrl.trim() || undefined,
+          priceText: priceText.trim() || undefined,
+          storeName: storeName.trim() || undefined,
+          quantity,
+          notes: notes.trim(),
+        };
+        if (activePriorityMode === "tiers") {
+          quickAddPayload.priority = priority;
+        }
+        const res = await fetch("/api/quick-add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(quickAddPayload),
+        });
+        const data = (await res.json()) as {
+          item?: SerializedItem;
+          list?: { id: string; title: string };
+          error?: string;
+        };
+        if (!res.ok || !data.item || !data.list) {
+          toast(data.error || "Could not save item", "error");
+          return;
+        }
+        toast(`Added to ${data.list.title}!`, "success");
+        onSaved(
+          { ...data.item, claimSummary: data.item.claimSummary ?? null },
+          data.list.id
+        );
+        onClose();
+        return;
+      }
+
       const endpoint = editItem
         ? `/api/items/${editItem.id}`
         : `/api/lists/${listId}/items`;
       const method = editItem ? "PATCH" : "POST";
 
+      const payload: Record<string, unknown> = {
+        title: title.trim(),
+        url: url.trim(),
+        imageUrl: imageUrl.trim(),
+        priceText: priceText.trim(),
+        storeName: storeName.trim(),
+        quantity,
+        notes: notes.trim(),
+      };
+      if (activePriorityMode === "tiers") {
+        payload.priority = priority;
+      } else if (!editItem) {
+        payload.priority = "normal";
+      }
+
       const res = await fetch(endpoint, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: title.trim(),
-          url: url.trim(),
-          imageUrl: imageUrl.trim(),
-          priceText: priceText.trim(),
-          storeName: storeName.trim(),
-          quantity,
-          priority,
-          notes: notes.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = (await res.json()) as {
@@ -430,22 +499,26 @@ export function QuickAddModal({
           </div>
 
           <div>
-            <label
-              htmlFor="item-priority-select"
-              className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted"
-            >
+            <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">
               Priority
-            </label>
-            <select
-              id="item-priority-select"
-              value={priority}
-              onChange={(e) => setPriority(e.target.value as ItemPriority)}
-              className="w-full rounded-xl border border-border bg-bg px-3 py-2 text-sm text-fg"
-            >
-              <option value="normal">Normal</option>
-              <option value="must_have">Must Have ★</option>
-              <option value="low">Nice to Have</option>
-            </select>
+            </span>
+            {activePriorityMode === "numerical" ? (
+              <p className="rounded-xl border border-border bg-surface-2/50 px-3 py-2 text-xs text-muted">
+                Ranked #1–#N by drag order on the wishlist.
+              </p>
+            ) : (
+              <select
+                id="item-priority-select"
+                aria-label="Priority"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as ItemPriority)}
+                className="w-full rounded-xl border border-border bg-bg px-3 py-2 text-sm text-fg"
+              >
+                <option value="normal">Normal</option>
+                <option value="must_have">Must Have ★</option>
+                <option value="low">Nice to Have</option>
+              </select>
+            )}
           </div>
         </div>
 

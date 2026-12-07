@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildRankMap,
   computeItemsTotal,
   formatGroupSubtotal,
+  getPreferredSharedView,
+  groupItemsByPriority,
   groupItemsByShop,
   normalizeShopLabel,
+  sortItemsForDisplay,
   type GroupableItem,
 } from "@/lib/item-grouping";
+import type { ItemPriority } from "@/lib/types";
 
 interface TestItem extends GroupableItem {
   id: string;
+  priority?: ItemPriority;
 }
 
 describe("Item grouping by shop", () => {
@@ -97,6 +103,100 @@ describe("Item grouping by shop", () => {
       totalCents: null,
       currency: null,
       pricedCount: 2,
+    });
+  });
+
+  it("maps 1-based canonical rank and groups by 3-tier priority omitting empty buckets", () => {
+    const items = [
+      { id: "a", storeName: "Target", url: "", priceCents: 1000, currency: "USD", quantity: 1, priority: "low" as ItemPriority },
+      { id: "b", storeName: "Amazon", url: "", priceCents: 2500, currency: "USD", quantity: 1, priority: "must_have" as ItemPriority },
+      { id: "c", storeName: "Amazon", url: "", priceCents: 500, currency: "USD", quantity: 2, priority: "must_have" as ItemPriority },
+    ];
+
+    const ranks = buildRankMap(items);
+    expect(ranks.get("a")).toBe(1);
+    expect(ranks.get("b")).toBe(2);
+    expect(ranks.get("c")).toBe(3);
+
+    const groups = groupItemsByPriority(items);
+    expect(groups.map((g) => g.key)).toEqual(["must_have", "low"]);
+    expect(groups[0].label).toBe("Must Have");
+    expect(groups[0].items.map((i) => i.id)).toEqual(["b", "c"]);
+    expect(groups[0].totalCents).toBe(3500);
+    expect(groups[1].label).toBe("Nice to Have");
+    expect(groups[1].items.map((i) => i.id)).toEqual(["a"]);
+  });
+
+  it("sorts items for display honoring priority within shops and explicit price overrides", () => {
+    const items = [
+      { id: "1", priority: "low" as ItemPriority, priceCents: 500 },
+      { id: "2", priority: "normal" as ItemPriority, priceCents: 3000 },
+      { id: "3", priority: "must_have" as ItemPriority, priceCents: 1500 },
+      { id: "4", priority: "must_have" as ItemPriority, priceCents: null },
+    ];
+    const rankById = buildRankMap(items);
+
+    expect(
+      sortItemsForDisplay(items, {
+        sortMode: "custom",
+        priorityMode: "tiers",
+        rankById,
+        preferPriorityInShop: true,
+      }).map((i) => i.id)
+    ).toEqual(["3", "4", "2", "1"]);
+
+    expect(
+      sortItemsForDisplay(items, {
+        sortMode: "custom",
+        priorityMode: "numerical",
+        rankById,
+        preferPriorityInShop: true,
+      }).map((i) => i.id)
+    ).toEqual(["1", "2", "3", "4"]);
+
+    expect(
+      sortItemsForDisplay(items, {
+        sortMode: "price_asc",
+        priorityMode: "tiers",
+        rankById,
+        preferPriorityInShop: true,
+      }).map((i) => i.id)
+    ).toEqual(["1", "3", "2", "4"]);
+
+    expect(
+      sortItemsForDisplay(items, {
+        sortMode: "price_desc",
+        priorityMode: "tiers",
+        rankById,
+      }).map((i) => i.id)
+    ).toEqual(["2", "3", "1", "4"]);
+  });
+
+  it("resolves owner preferred shared view across priority modes and preferences", () => {
+    expect(getPreferredSharedView("tiers", "none")).toEqual({
+      sortMode: "custom",
+      groupMode: "none",
+      label: "No Preference",
+    });
+    expect(getPreferredSharedView("tiers", "priority")).toEqual({
+      sortMode: "priority",
+      groupMode: "priority",
+      label: "By Priority Category",
+    });
+    expect(getPreferredSharedView("tiers", "shop")).toEqual({
+      sortMode: "priority",
+      groupMode: "shop",
+      label: "By Store",
+    });
+    expect(getPreferredSharedView("numerical", "priority")).toEqual({
+      sortMode: "custom",
+      groupMode: "none",
+      label: "By Numerical Priority",
+    });
+    expect(getPreferredSharedView("numerical", "shop")).toEqual({
+      sortMode: "custom",
+      groupMode: "shop",
+      label: "By Store",
     });
   });
 });

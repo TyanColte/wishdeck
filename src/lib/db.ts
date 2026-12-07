@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 declare global {
   var __wishdeckDb: Database.Database | undefined;
@@ -38,6 +38,10 @@ export function initSchema(db: Database.Database): void {
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   db.pragma("busy_timeout = 5000");
+
+  if ((db.pragma("user_version", { simple: true }) as number) === SCHEMA_VERSION) {
+    return;
+  }
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -88,6 +92,8 @@ export function initSchema(db: Database.Database): void {
       share_slug TEXT UNIQUE NOT NULL,
       surprise_mode INTEGER NOT NULL DEFAULT 1,
       allow_guest_claims INTEGER NOT NULL DEFAULT 1,
+      priority_mode TEXT NOT NULL DEFAULT 'tiers' CHECK (priority_mode IN ('tiers', 'numerical')),
+      shared_view_preference TEXT NOT NULL DEFAULT 'none' CHECK (shared_view_preference IN ('none', 'priority', 'shop')),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       last_active_at TEXT
@@ -132,14 +138,16 @@ export function initSchema(db: Database.Database): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_lists_owner ON lists(owner_id);
-    CREATE INDEX IF NOT EXISTS idx_lists_slug ON lists(share_slug);
-    CREATE INDEX IF NOT EXISTS idx_items_list ON items(list_id, sort_order);
+    DROP INDEX IF EXISTS idx_lists_slug;
+    DROP INDEX IF EXISTS idx_items_list;
+    CREATE INDEX IF NOT EXISTS idx_items_list_order ON items(list_id, sort_order ASC, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_items_image_url ON items(image_url);
     CREATE INDEX IF NOT EXISTS idx_claims_item ON claims(item_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
     CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id);
     CREATE INDEX IF NOT EXISTS idx_saved_lists_user ON saved_lists(user_id);
+    CREATE INDEX IF NOT EXISTS idx_saved_lists_list ON saved_lists(list_id);
   `);
 
   const userCols = db
@@ -170,6 +178,18 @@ export function initSchema(db: Database.Database): void {
       "UPDATE lists SET last_active_at = updated_at WHERE last_active_at IS NULL;"
     );
   }
+  if (!listCols.some((c) => c.name === "priority_mode")) {
+    db.exec(
+      "ALTER TABLE lists ADD COLUMN priority_mode TEXT NOT NULL DEFAULT 'tiers';"
+    );
+  }
+  if (!listCols.some((c) => c.name === "shared_view_preference")) {
+    db.exec(
+      "ALTER TABLE lists ADD COLUMN shared_view_preference TEXT NOT NULL DEFAULT 'none';"
+    );
+  }
+
+  db.pragma(`user_version = ${SCHEMA_VERSION}`);
 }
 
 export function setDbForTests(db: Database.Database | null): void {

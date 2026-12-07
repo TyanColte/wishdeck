@@ -12,6 +12,7 @@ import {
 import type {
   AccentColor,
   OccasionType,
+  PriorityMode,
   Visibility,
   Wishlist,
 } from "@/lib/types";
@@ -36,6 +37,7 @@ export function ListFormModal({
   const [eventDate, setEventDate] = useState("");
   const [accentColor, setAccentColor] = useState<AccentColor>("cobalt");
   const [visibility, setVisibility] = useState<Visibility>("unlisted");
+  const [priorityMode, setPriorityMode] = useState<PriorityMode>("tiers");
   const [surpriseMode, setSurpriseMode] = useState(true);
   const [allowGuestClaims, setAllowGuestClaims] = useState(true);
   const [confirmReveal, setConfirmReveal] = useState(false);
@@ -51,6 +53,7 @@ export function ListFormModal({
       setEventDate(editList.eventDate || "");
       setAccentColor(editList.accentColor);
       setVisibility(editList.visibility);
+      setPriorityMode(editList.priorityMode);
       setSurpriseMode(editList.surpriseMode);
       setAllowGuestClaims(editList.allowGuestClaims);
     } else {
@@ -60,6 +63,7 @@ export function ListFormModal({
       setEventDate("");
       setAccentColor("cobalt");
       setVisibility("unlisted");
+      setPriorityMode("tiers");
       setSurpriseMode(true);
       setAllowGuestClaims(true);
     }
@@ -96,6 +100,7 @@ export function ListFormModal({
           eventDate: eventDate || null,
           accentColor,
           visibility,
+          priorityMode,
           surpriseMode,
           allowGuestClaims,
         }),
@@ -246,6 +251,88 @@ export function ListFormModal({
             ))}
           </select>
         </div>
+
+        {/* Priority Mode */}
+        <fieldset className="space-y-2">
+          <legend className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">
+            Priority Mode
+          </legend>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <label
+              className={`flex cursor-pointer items-start gap-2.5 rounded-xl border-2 p-3 transition has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent ${
+                priorityMode === "tiers"
+                  ? "border-accent bg-accent-soft/50"
+                  : "border-border bg-bg hover:border-muted/60"
+              }`}
+            >
+              <input
+                type="radio"
+                name="list-priority-mode"
+                value="tiers"
+                checked={priorityMode === "tiers"}
+                onChange={() => setPriorityMode("tiers")}
+                className="sr-only"
+              />
+              <span
+                aria-hidden="true"
+                className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                  priorityMode === "tiers"
+                    ? "border-accent"
+                    : "border-muted/60"
+                }`}
+              >
+                {priorityMode === "tiers" && (
+                  <span className="h-2 w-2 rounded-full bg-accent" />
+                )}
+              </span>
+              <span className="space-y-0.5">
+                <span className="block text-sm font-semibold text-fg">
+                  3-Tier Categories
+                </span>
+                <span className="block text-xs leading-relaxed text-muted">
+                  Tag items as Must Have, Normal, or Nice to Have.
+                </span>
+              </span>
+            </label>
+
+            <label
+              className={`flex cursor-pointer items-start gap-2.5 rounded-xl border-2 p-3 transition has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent ${
+                priorityMode === "numerical"
+                  ? "border-accent bg-accent-soft/50"
+                  : "border-border bg-bg hover:border-muted/60"
+              }`}
+            >
+              <input
+                type="radio"
+                name="list-priority-mode"
+                value="numerical"
+                checked={priorityMode === "numerical"}
+                onChange={() => setPriorityMode("numerical")}
+                className="sr-only"
+              />
+              <span
+                aria-hidden="true"
+                className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                  priorityMode === "numerical"
+                    ? "border-accent"
+                    : "border-muted/60"
+                }`}
+              >
+                {priorityMode === "numerical" && (
+                  <span className="h-2 w-2 rounded-full bg-accent" />
+                )}
+              </span>
+              <span className="space-y-0.5">
+                <span className="block text-sm font-semibold text-fg">
+                  Numerical Ranking (#1–#N)
+                </span>
+                <span className="block text-xs leading-relaxed text-muted">
+                  Your drag order sets each item&apos;s rank from #1 to #N. Existing tier tags stay saved if you switch back.
+                </span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
 
         {/* Surprise Mode & Guest Claims */}
         <div className="space-y-2.5 rounded-2xl border border-border bg-surface-2/40 p-3.5">

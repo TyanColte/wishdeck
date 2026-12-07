@@ -7,13 +7,17 @@ import {
   Copy,
   EyeOff,
   Globe,
+  ListOrdered,
   Lock,
   RefreshCw,
   Share2,
+  SlidersHorizontal,
+  Star,
+  Store,
 } from "lucide-react";
 import { ModalDialog } from "@/components/ModalDialog";
 import { useToast } from "@/components/ToastProvider";
-import type { Visibility, Wishlist } from "@/lib/types";
+import type { SharedViewPreference, Visibility, Wishlist } from "@/lib/types";
 
 interface ShareListModalProps {
   open: boolean;
@@ -116,6 +120,8 @@ export function ShareListModal({
       onUpdated(data.list);
       toast(msg, "success");
       setConfirmRegen(false);
+    } catch {
+      toast("Network error while updating share settings", "error");
     } finally {
       setBusy(false);
     }
@@ -226,6 +232,80 @@ export function ShareListModal({
               );
             })}
           </div>
+        </div>
+
+        {/* Preferred Shared View */}
+        <div className="space-y-2">
+          <span className="block text-xs font-semibold uppercase tracking-wide text-muted">
+            Preferred Shared View
+          </span>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {(
+              [
+                {
+                  value: "none",
+                  label: "No Preference",
+                  icon: SlidersHorizontal,
+                },
+                {
+                  value: "priority",
+                  label:
+                    list.priorityMode === "numerical"
+                      ? "By Numerical Priority"
+                      : "By Priority Category",
+                  icon: list.priorityMode === "numerical" ? ListOrdered : Star,
+                },
+                {
+                  value: "shop",
+                  label: "By Store",
+                  icon: Store,
+                },
+              ] as Array<{
+                value: SharedViewPreference;
+                label: string;
+                icon: typeof Store;
+              }>
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const active = list.sharedViewPreference === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={active}
+                  onClick={() =>
+                    updateList(
+                      { sharedViewPreference: opt.value },
+                      `Preferred shared view set to ${opt.label}`
+                    )
+                  }
+                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                    active
+                      ? "border-accent bg-accent-soft text-fg"
+                      : "border-border bg-bg text-muted hover:text-fg"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs leading-relaxed text-muted">
+            {list.sharedViewPreference === "none"
+              ? "Shared links open in your list order without numerical rank badges, and gift shoppers can sort however they like."
+              : list.sharedViewPreference === "shop"
+                ? "Shared links open grouped by store with higher-priority items at the top of each group. Shoppers can still switch views anytime."
+                : list.priorityMode === "numerical"
+                  ? "Shared links open ranked #1–#N in your priority order. Shoppers can still switch views anytime."
+                  : "Shared links open grouped by Must Have, Normal, and Nice to Have. Shoppers can still switch views anytime."}
+          </p>
+          <p className="text-[11px] text-muted">
+            {list.priorityMode === "numerical"
+              ? "Priority mode: Numerical (#1–#N) — change in Wishlist Settings."
+              : "Priority mode: 3-Tier Categories — change in Wishlist Settings."}
+          </p>
         </div>
 
         {/* Regenerate slug */}

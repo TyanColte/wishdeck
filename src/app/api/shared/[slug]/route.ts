@@ -1,6 +1,5 @@
-import { NextResponse } from "next/server";
 import { getCurrentUser, getGuestTokenHash } from "@/lib/auth";
-import { handleRouteError, jsonError } from "@/lib/http";
+import { handleRouteError, jsonError, noStoreJson } from "@/lib/http";
 import { getListForViewer } from "@/lib/wishlist-service";
 
 export async function GET(
@@ -22,7 +21,7 @@ export async function GET(
       return jsonError("Shared wishlist not found", 404);
     }
 
-    return NextResponse.json(payload);
+    return noStoreJson(payload);
   } catch (err) {
     return handleRouteError(err);
   }

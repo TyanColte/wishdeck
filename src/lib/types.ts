@@ -31,6 +31,10 @@ export type Visibility = "unlisted" | "public" | "private";
 
 export type ItemPriority = "normal" | "must_have" | "low";
 
+export type PriorityMode = "tiers" | "numerical";
+
+export type SharedViewPreference = "none" | "priority" | "shop";
+
 export type ClaimStatus = "reserved" | "purchased";
 
 export type ItemClaimStatus =
@@ -86,6 +90,8 @@ export interface Wishlist {
   shareSlug: string;
   surpriseMode: boolean;
   allowGuestClaims: boolean;
+  priorityMode: PriorityMode;
+  sharedViewPreference: SharedViewPreference;
   createdAt: string;
   updatedAt: string;
 }
@@ -93,6 +99,7 @@ export interface Wishlist {
 export interface ListOption {
   id: string;
   title: string;
+  priorityMode: PriorityMode;
 }
 
 export interface WishlistSummary extends Wishlist {

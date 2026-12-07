@@ -2,8 +2,11 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { createId, getDb, nowIso } from "@/lib/db";
 import {
+  checkRateLimit,
   handleRouteError,
   jsonError,
+  optString,
+  parseBoundedCents,
   parsePositiveInt,
   sanitizeExternalUrl,
   sanitizeImageUrlInput,
@@ -32,20 +35,13 @@ export async function POST(
     if (!list) return jsonError("Wishlist not found", 404);
     if (list.owner_id !== user.id) return jsonError("Forbidden", 403);
 
-    const body = (await request.json()) as {
-      title?: string;
-      url?: string;
-      imageUrl?: string;
-      priceText?: string;
-      priceCents?: number | null;
-      currency?: string;
-      storeName?: string;
-      notes?: string;
-      quantity?: number;
-      priority?: ItemPriority;
-    };
+    const rawBody: unknown = await request.json();
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return jsonError("Invalid JSON request body", 400);
+    }
+    const body = rawBody as Record<string, unknown>;
 
-    const title = (body.title || "").trim().slice(0, 240);
+    const title = (optString(body.title) || "").trim().slice(0, 240);
     if (!title) return jsonError("Item title is required", 400);
 
     const quantity = parsePositiveInt(body.quantity, 1, 99);
@@ -53,16 +49,21 @@ export async function POST(
       return jsonError("Quantity must be a positive integer between 1 and 99", 400);
     }
 
-    const url = sanitizeExternalUrl(body.url);
-    const rawImage = sanitizeImageUrlInput(body.imageUrl);
-    const cachedImage = rawImage ? await cacheRemoteImage(rawImage) : "";
+    const url = sanitizeExternalUrl(optString(body.url));
+    const rawImage = sanitizeImageUrlInput(optString(body.imageUrl));
+    let cachedImage = rawImage;
+    if (rawImage && /^https?:\/\//i.test(rawImage)) {
+      if (!checkRateLimit(`image-cache:${user.id}`, 60, 60_000)) {
+        return jsonError("Rate limit exceeded. Please wait a moment.", 429);
+      }
+      cachedImage = await cacheRemoteImage(rawImage);
+    }
 
-    let priceText = (body.priceText || "").trim().slice(0, 40);
-    let priceCents =
-      typeof body.priceCents === "number" && Number.isFinite(body.priceCents)
-        ? Math.max(0, Math.round(body.priceCents))
-        : null;
-    let currency = (body.currency || "USD").trim().toUpperCase().slice(0, 6) || "USD";
+    let priceText = (optString(body.priceText) || "").trim().slice(0, 40);
+    let priceCents = parseBoundedCents(body.priceCents);
+    let currency =
+      (optString(body.currency) || "USD").trim().toUpperCase().slice(0, 6) ||
+      "USD";
 
     if (priceText && priceCents === null) {
       const parsed = parsePrice(priceText, currency);
@@ -73,7 +74,7 @@ export async function POST(
       }
     }
 
-    let storeName = (body.storeName || "").trim().slice(0, 80);
+    let storeName = (optString(body.storeName) || "").trim().slice(0, 80);
     if (!storeName && url) {
       try {
         storeName = inferStoreName(new URL(url));
@@ -82,10 +83,11 @@ export async function POST(
       }
     }
 
-    const notes = (body.notes || "").trim().slice(0, 1000);
+    const notes = (optString(body.notes) || "").trim().slice(0, 1000);
+    const priorityInput = optString(body.priority) as ItemPriority | undefined;
     const priority: ItemPriority =
-      body.priority && VALID_PRIORITIES.has(body.priority)
-        ? body.priority
+      priorityInput && VALID_PRIORITIES.has(priorityInput)
+        ? priorityInput
         : "normal";
 
     const maxSortRow = db

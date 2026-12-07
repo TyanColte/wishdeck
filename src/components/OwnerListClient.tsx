@@ -2,37 +2,61 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import {
   ArrowLeft,
   Calendar,
-  ChevronDown,
   ChevronsDownUp,
   ChevronsUpDown,
   Eye,
-  LayoutGrid,
-  List as ListIcon,
+  ListOrdered,
   Plus,
   Search,
   Settings,
   Share2,
   ShieldCheck,
-  Store,
   Trash2,
 } from "lucide-react";
+import {
+  clampGridCardSize,
+  GRID_CARD_SIZE_DEFAULT,
+  GRID_CARD_SIZE_STORAGE_KEY,
+  GridSizeSlider,
+} from "@/components/GridSizeSlider";
 import { ItemCard } from "@/components/ItemCard";
 import { ItemListRow, type QuickPatchPayload } from "@/components/ItemListRow";
 import { ListFormModal } from "@/components/ListFormModal";
+import {
+  CollapsibleGroupSection,
+  getCachedMapRef,
+  GRID_CONTAINER_CLASS,
+  GroupModeSelector,
+  LayoutViewToggle,
+  type ListViewMode,
+} from "@/components/ListViewHelpers";
 import { Navbar } from "@/components/Navbar";
 import { PasteLinkBar } from "@/components/PasteLinkBar";
+import type { PriorityBadgeMode } from "@/components/PriorityBadge";
 import { QuickAddModal } from "@/components/QuickAddModal";
 import { ShareListModal } from "@/components/ShareListModal";
 import { useToast } from "@/components/ToastProvider";
 import { getAccentMeta, getOccasionLabel } from "@/components/ui-constants";
 import {
+  buildRankMap,
   computeItemsTotal,
   formatGroupSubtotal,
+  groupItemsByPriority,
   groupItemsByShop,
+  sortItemsForDisplay,
+  type ItemGroupMode,
+  type ItemSortMode,
 } from "@/lib/item-grouping";
 import type {
   SerializedItem,
@@ -46,8 +70,7 @@ interface OwnerListClientProps {
   initialPayload: SerializedListPayload;
 }
 
-type SortMode = "custom" | "priority" | "price_asc" | "price_desc";
-type ViewMode = "grid" | "list";
+type ViewMode = ListViewMode;
 
 export function OwnerListClient({
   user,
@@ -66,10 +89,13 @@ export function OwnerListClient({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmDeleteList, setConfirmDeleteList] = useState(false);
   const [search, setSearch] = useState("");
-  const [sortMode, setSortMode] = useState<SortMode>("custom");
+  const [sortMode, setSortMode] = useState<ItemSortMode>("custom");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
-  const [groupByShop, setGroupByShop] = useState(false);
-  const [collapsedShops, setCollapsedShops] = useState<Set<string>>(
+  const [gridCardSize, setGridCardSize] = useState<number>(
+    GRID_CARD_SIZE_DEFAULT
+  );
+  const [groupMode, setGroupMode] = useState<ItemGroupMode>("none");
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
     () => new Set()
   );
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -80,11 +106,53 @@ export function OwnerListClient({
 
   const itemsRef = useRef<SerializedItem[]>(items);
   itemsRef.current = items;
-  const rowElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  viewModeRef.current = viewMode;
+  const itemElsRef = useRef<Map<string, HTMLElement>>(new Map());
   const handleElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const itemElRefCallbacksRef = useRef<
+    Map<string, (el: HTMLElement | null) => void>
+  >(new Map());
+  const handleRefCallbacksRef = useRef<
+    Map<string, (el: HTMLButtonElement | null) => void>
+  >(new Map());
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const announceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshingIdsRef = useRef<Set<string>>(new Set());
+
+  const getItemElRef = useCallback(
+    (itemId: string) =>
+      getCachedMapRef(
+        itemElsRef.current,
+        itemElRefCallbacksRef.current,
+        itemId
+      ),
+    []
+  );
+
+  const getHandleRef = useCallback(
+    (itemId: string) =>
+      getCachedMapRef(
+        handleElsRef.current,
+        handleRefCallbacksRef.current,
+        itemId
+      ),
+    []
+  );
+
+  useEffect(() => {
+    const activeIds = new Set(items.map((i) => i.id));
+    for (const id of itemElRefCallbacksRef.current.keys()) {
+      if (!activeIds.has(id)) {
+        itemElRefCallbacksRef.current.delete(id);
+      }
+    }
+    for (const id of handleRefCallbacksRef.current.keys()) {
+      if (!activeIds.has(id)) {
+        handleRefCallbacksRef.current.delete(id);
+      }
+    }
+  }, [items]);
 
   useEffect(() => {
     try {
@@ -92,8 +160,23 @@ export function OwnerListClient({
       if (saved === "list" || saved === "grid") {
         setViewMode(saved);
       }
-      if (localStorage.getItem("wishdeck-group-by-shop") === "1") {
-        setGroupByShop(true);
+      const savedSize = localStorage.getItem(GRID_CARD_SIZE_STORAGE_KEY);
+      if (savedSize !== null) {
+        setGridCardSize(clampGridCardSize(Number(savedSize)));
+      }
+      const savedGroup = localStorage.getItem("wishdeck-group-mode");
+      if (savedGroup === "shop") {
+        setGroupMode("shop");
+      } else if (
+        savedGroup === "priority" &&
+        initialPayload.list.priorityMode === "tiers"
+      ) {
+        setGroupMode("priority");
+      } else if (
+        savedGroup === null &&
+        localStorage.getItem("wishdeck-group-by-shop") === "1"
+      ) {
+        setGroupMode("shop");
       }
     } catch {
       // Ignore storage errors
@@ -104,28 +187,47 @@ export function OwnerListClient({
         clearTimeout(announceTimerRef.current);
       }
     };
-  }, []);
+  }, [initialPayload.list.priorityMode]);
 
-  const chooseViewMode = (mode: ViewMode) => {
+  useEffect(() => {
+    if (list.priorityMode === "numerical") {
+      if (sortMode === "priority") setSortMode("custom");
+      if (groupMode === "priority") setGroupMode("none");
+    }
+  }, [list.priorityMode, sortMode, groupMode]);
+
+  const chooseViewMode = useCallback((mode: ViewMode) => {
     setViewMode(mode);
     try {
       localStorage.setItem("wishdeck-view-mode", mode);
     } catch {
       // Ignore storage errors
     }
-  };
+  }, []);
 
-  const toggleGroupByShop = () => {
-    setGroupByShop((prev) => {
-      const next = !prev;
+  const handleChangeGridSize = useCallback((nextSize: number) => {
+    const clamped = clampGridCardSize(nextSize);
+    setGridCardSize(clamped);
+    try {
+      localStorage.setItem(GRID_CARD_SIZE_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const chooseGroupMode = useCallback(
+    (mode: ItemGroupMode) => {
+      const safeMode: ItemGroupMode =
+        list.priorityMode === "numerical" && mode === "priority" ? "none" : mode;
+      setGroupMode(safeMode);
       try {
-        localStorage.setItem("wishdeck-group-by-shop", next ? "1" : "0");
+        localStorage.setItem("wishdeck-group-mode", safeMode);
       } catch {
         // Ignore storage errors
       }
-      return next;
-    });
-  };
+    },
+    [list.priorityMode]
+  );
 
   const announce = useCallback((msg: string) => {
     setLiveAnnouncement(msg);
@@ -164,17 +266,21 @@ export function OwnerListClient({
     return () => window.removeEventListener("paste", onPaste);
   }, [quickAddOpen, shareOpen, settingsOpen]);
 
-  const refreshListFromServer = async () => {
-    const res = await fetch(`/api/lists/${list.id}`, { cache: "no-store" });
-    if (res.ok) {
-      const data = (await res.json()) as SerializedListPayload;
-      setList(data.list);
-      setItems(data.items);
-      setClaimsHidden(data.claimsHidden);
+  const refreshListFromServer = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/lists/${list.id}`, { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as SerializedListPayload;
+        setList(data.list);
+        setItems(data.items);
+        setClaimsHidden(data.claimsHidden);
+      }
+    } catch {
+      // Ignore transient refresh failure
     }
-  };
+  }, [list.id]);
 
-  const handleItemSaved = (saved: SerializedItem) => {
+  const handleItemSaved = useCallback((saved: SerializedItem) => {
     setItems((prev) => {
       const idx = prev.findIndex((i) => i.id === saved.id);
       if (idx !== -1) {
@@ -184,249 +290,343 @@ export function OwnerListClient({
       }
       return [...prev, saved];
     });
-  };
+  }, []);
 
-  const handleDeleteItem = async (itemId: string) => {
-    const res = await fetch(`/api/items/${itemId}`, { method: "DELETE" });
-    if (res.ok) {
-      setItems((prev) => prev.filter((i) => i.id !== itemId));
-      toast("Item removed", "info");
-    } else {
-      toast("Could not delete item", "error");
-    }
-  };
-
-  const handleMoveItem = async (
-    itemId: string,
-    direction: "up" | "down",
-    preserveHandleFocus = false
-  ) => {
-    const idx = items.findIndex((i) => i.id === itemId);
-    if (idx === -1) return;
-    const targetIdx = direction === "up" ? idx - 1 : idx + 1;
-    if (targetIdx < 0 || targetIdx >= items.length) return;
-
-    const reordered = [...items];
-    const tmp = reordered[idx];
-    reordered[idx] = reordered[targetIdx];
-    reordered[targetIdx] = tmp;
-    setItems(reordered);
-    announce(
-      `Moved ${tmp.title} to position ${targetIdx + 1} of ${reordered.length}`
-    );
-
-    if (preserveHandleFocus) {
-      requestAnimationFrame(() => {
-        handleElsRef.current.get(itemId)?.focus();
-      });
-    }
-
-    const res = await fetch(`/api/items/${itemId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ moveDirection: direction }),
-    });
-    if (!res.ok) {
-      await refreshListFromServer();
-      toast("Could not reorder item", "error");
-    }
-  };
-
-  const handleQuickPatch = async (
-    itemId: string,
-    patch: QuickPatchPayload
-  ): Promise<boolean> => {
-    const res = await fetch(`/api/items/${itemId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    const data = (await res.json()) as {
-      item?: SerializedItem;
-      error?: string;
-    };
-    if (!res.ok || !data.item) {
-      toast(data.error || "Could not update item", "error");
-      return false;
-    }
-    setItems((prev) =>
-      prev.map((it) => (it.id === itemId ? { ...it, ...data.item } : it))
-    );
-    toast("Updated", "success");
-    return true;
-  };
-
-  const handleRefreshItem = async (itemId: string) => {
-    if (refreshingIdsRef.current.has(itemId)) return;
-    refreshingIdsRef.current.add(itemId);
-    setRefreshingIds(new Set(refreshingIdsRef.current));
-    try {
-      const res = await fetch(`/api/items/${itemId}/refresh`, {
-        method: "POST",
-      });
-      const data = (await res.json()) as {
-        item?: SerializedItem;
-        refreshed?: boolean;
-        message?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.item) {
-        toast(data.error || "Could not refresh item", "error");
-        return;
+  const handleDeleteItem = useCallback(
+    async (itemId: string) => {
+      try {
+        const res = await fetch(`/api/items/${itemId}`, { method: "DELETE" });
+        if (res.ok) {
+          setItems((prev) => prev.filter((i) => i.id !== itemId));
+          toast("Item removed", "info");
+        } else {
+          toast("Could not delete item", "error");
+        }
+      } catch {
+        toast("Network error while deleting item", "error");
       }
-      if (data.refreshed) {
+    },
+    [toast]
+  );
+
+  const handleMoveItem = useCallback(
+    async (
+      itemId: string,
+      direction: "up" | "down",
+      preserveHandleFocus = false
+    ) => {
+      const current = itemsRef.current;
+      const idx = current.findIndex((i) => i.id === itemId);
+      if (idx === -1) return;
+      const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= current.length) return;
+
+      const reordered = [...current];
+      const tmp = reordered[idx];
+      reordered[idx] = reordered[targetIdx];
+      reordered[targetIdx] = tmp;
+      itemsRef.current = reordered;
+      setItems(reordered);
+      announce(
+        `Moved ${tmp.title} to position ${targetIdx + 1} of ${reordered.length}`
+      );
+
+      if (preserveHandleFocus) {
+        requestAnimationFrame(() => {
+          handleElsRef.current.get(itemId)?.focus();
+        });
+      }
+
+      try {
+        const res = await fetch(`/api/items/${itemId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ moveDirection: direction }),
+        });
+        if (!res.ok) {
+          await refreshListFromServer();
+          toast("Could not reorder item", "error");
+        }
+      } catch {
+        await refreshListFromServer();
+        toast("Could not reorder item", "error");
+      }
+    },
+    [announce, refreshListFromServer, toast]
+  );
+
+  const handleItemMoveWithFocus = useCallback(
+    (itemId: string, direction: "up" | "down") => {
+      void handleMoveItem(itemId, direction, true);
+    },
+    [handleMoveItem]
+  );
+
+  const handleQuickPatch = useCallback(
+    async (itemId: string, patch: QuickPatchPayload): Promise<boolean> => {
+      try {
+        const res = await fetch(`/api/items/${itemId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        const data = (await res.json()) as {
+          item?: SerializedItem;
+          error?: string;
+        };
+        if (!res.ok || !data.item) {
+          toast(data.error || "Could not update item", "error");
+          return false;
+        }
         setItems((prev) =>
           prev.map((it) => (it.id === itemId ? { ...it, ...data.item } : it))
         );
-        toast("Refreshed item details!", "success");
-        announce(`Refreshed ${data.item.title}`);
-      } else {
-        toast(
-          data.message || "Could not refresh from store — try Edit",
-          "info"
-        );
+        toast("Updated", "success");
+        return true;
+      } catch {
+        toast("Network error while updating item", "error");
+        return false;
       }
-    } catch {
-      toast("Network error while refreshing item", "error");
-    } finally {
-      refreshingIdsRef.current.delete(itemId);
+    },
+    [toast]
+  );
+
+  const handleRefreshItem = useCallback(
+    async (itemId: string) => {
+      if (refreshingIdsRef.current.has(itemId)) return;
+      refreshingIdsRef.current.add(itemId);
       setRefreshingIds(new Set(refreshingIdsRef.current));
-    }
-  };
-
-  const handleDragHandlePointerDown = (
-    e: React.PointerEvent<HTMLButtonElement>,
-    itemId: string
-  ) => {
-    if (e.button !== 0) return;
-    if (sortMode !== "custom" || search !== "" || groupByShop) return;
-
-    dragCleanupRef.current?.();
-    const startY = e.clientY;
-    const startOrderIds = itemsRef.current.map((i) => i.id);
-    let activated = false;
-
-    const onPointerMove = (ev: PointerEvent) => {
-      if (!activated) {
-        if (Math.abs(ev.clientY - startY) < 4) return;
-        activated = true;
-        setDraggingId(itemId);
-      }
-
-      if (ev.clientY < 72) {
-        window.scrollBy(0, -10);
-      } else if (ev.clientY > window.innerHeight - 72) {
-        window.scrollBy(0, 10);
-      }
-
-      const current = itemsRef.current;
-      const currentIndex = current.findIndex((i) => i.id === itemId);
-      if (currentIndex === -1) return;
-
-      const siblings = current.filter((i) => i.id !== itemId);
-      let targetIndex = 0;
-      for (const sib of siblings) {
-        const el = rowElsRef.current.get(sib.id);
-        if (!el) continue;
-        const rect = el.getBoundingClientRect();
-        const midY = rect.top + rect.height / 2;
-        if (ev.clientY > midY) {
-          targetIndex++;
+      try {
+        const res = await fetch(`/api/items/${itemId}/refresh`, {
+          method: "POST",
+        });
+        const data = (await res.json()) as {
+          item?: SerializedItem;
+          refreshed?: boolean;
+          message?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.item) {
+          toast(data.error || "Could not refresh item", "error");
+          return;
         }
+        if (data.refreshed) {
+          setItems((prev) =>
+            prev.map((it) => (it.id === itemId ? { ...it, ...data.item } : it))
+          );
+          toast("Refreshed item details!", "success");
+          announce(`Refreshed ${data.item.title}`);
+        } else {
+          toast(
+            data.message || "Could not refresh from store — try Edit",
+            "info"
+          );
+        }
+      } catch {
+        toast("Network error while refreshing item", "error");
+      } finally {
+        refreshingIdsRef.current.delete(itemId);
+        setRefreshingIds(new Set(refreshingIdsRef.current));
       }
+    },
+    [announce, toast]
+  );
 
-      if (targetIndex !== currentIndex) {
-        const next = [...siblings];
-        next.splice(targetIndex, 0, current[currentIndex]);
-        itemsRef.current = next;
-        setItems(next);
-      }
-    };
+  const handleEditItem = useCallback((it: SerializedItem) => {
+    setPendingUrl("");
+    setEditItem(it);
+    setQuickAddOpen(true);
+  }, []);
 
-    const finishDrag = async () => {
-      document.removeEventListener("pointermove", onPointerMove);
-      document.removeEventListener("pointerup", finishDrag);
-      document.removeEventListener("pointercancel", finishDrag);
-      dragCleanupRef.current = null;
-      setDraggingId(null);
+  const canReorder =
+    sortMode === "custom" && search === "" && groupMode === "none";
+  const canReorderRef = useRef(canReorder);
+  canReorderRef.current = canReorder;
 
-      if (!activated) return;
+  const handleDragHandlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>, itemId: string) => {
+      if (e.button !== 0 || !canReorderRef.current) return;
 
-      const finalIds = itemsRef.current.map((i) => i.id);
-      const changed = finalIds.some((id, idx) => id !== startOrderIds[idx]);
-      if (!changed) return;
+      dragCleanupRef.current?.();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const startOrderIds = itemsRef.current.map((i) => i.id);
+      let activated = false;
+      let rafId: number | null = null;
+      let latestX = startX;
+      let latestY = startY;
 
-      const movedItem = itemsRef.current.find((i) => i.id === itemId);
-      const newPos = finalIds.indexOf(itemId) + 1;
-      if (movedItem) {
-        announce(
-          `Moved ${movedItem.title} to position ${newPos} of ${finalIds.length}`
-        );
-      }
+      const runHitTest = (clientX: number, clientY: number) => {
+        if (clientY < 72) {
+          window.scrollBy(0, -10);
+        } else if (clientY > window.innerHeight - 72) {
+          window.scrollBy(0, 10);
+        }
 
-      const res = await fetch(`/api/lists/${list.id}/reorder`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ itemIds: finalIds }),
-      });
-      if (!res.ok) {
-        await refreshListFromServer();
-        toast("Could not save new order", "error");
-      }
-    };
+        const current = itemsRef.current;
+        const currentIndex = current.findIndex((i) => i.id === itemId);
+        if (currentIndex === -1) return;
 
-    document.addEventListener("pointermove", onPointerMove);
-    document.addEventListener("pointerup", finishDrag);
-    document.addEventListener("pointercancel", finishDrag);
-    dragCleanupRef.current = () => {
-      document.removeEventListener("pointermove", onPointerMove);
-      document.removeEventListener("pointerup", finishDrag);
-      document.removeEventListener("pointercancel", finishDrag);
-    };
-  };
+        const siblings = current.filter((i) => i.id !== itemId);
+        let targetIndex = 0;
+        const isGrid = viewModeRef.current === "grid";
+
+        for (const sib of siblings) {
+          const el = itemElsRef.current.get(sib.id);
+          if (!el) continue;
+          const rect = el.getBoundingClientRect();
+          if (isGrid) {
+            if (clientY > rect.bottom) {
+              targetIndex++;
+            } else if (
+              clientY >= rect.top &&
+              clientY <= rect.bottom &&
+              clientX > rect.left + rect.width / 2
+            ) {
+              targetIndex++;
+            }
+          } else {
+            const midY = rect.top + rect.height / 2;
+            if (clientY > midY) {
+              targetIndex++;
+            }
+          }
+        }
+
+        if (targetIndex !== currentIndex) {
+          const next = [...siblings];
+          next.splice(targetIndex, 0, current[currentIndex]);
+          itemsRef.current = next;
+          setItems(next);
+        }
+      };
+
+      const cancelPendingRaf = () => {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+      };
+
+      const onPointerMove = (ev: PointerEvent) => {
+        latestX = ev.clientX;
+        latestY = ev.clientY;
+        if (!activated) {
+          if (Math.hypot(latestX - startX, latestY - startY) < 4) return;
+          activated = true;
+          setDraggingId(itemId);
+        }
+
+        if (rafId === null) {
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            runHitTest(latestX, latestY);
+          });
+        }
+      };
+
+      const detachListeners = () => {
+        cancelPendingRaf();
+        document.removeEventListener("pointermove", onPointerMove);
+        document.removeEventListener("pointerup", finishDrag);
+        document.removeEventListener("pointercancel", finishDrag);
+        dragCleanupRef.current = null;
+      };
+
+      const finishDrag = async () => {
+        detachListeners();
+        setDraggingId(null);
+
+        if (!activated) return;
+
+        const finalIds = itemsRef.current.map((i) => i.id);
+        const changed = finalIds.some((id, idx) => id !== startOrderIds[idx]);
+        if (!changed) return;
+
+        const movedItem = itemsRef.current.find((i) => i.id === itemId);
+        const newPos = finalIds.indexOf(itemId) + 1;
+        if (movedItem) {
+          announce(
+            `Moved ${movedItem.title} to position ${newPos} of ${finalIds.length}`
+          );
+        }
+
+        try {
+          const res = await fetch(`/api/lists/${list.id}/reorder`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ itemIds: finalIds }),
+          });
+          if (!res.ok) {
+            await refreshListFromServer();
+            toast("Could not save new order", "error");
+          }
+        } catch {
+          await refreshListFromServer();
+          toast("Could not save new order", "error");
+        }
+      };
+
+      document.addEventListener("pointermove", onPointerMove);
+      document.addEventListener("pointerup", finishDrag);
+      document.addEventListener("pointercancel", finishDrag);
+      dragCleanupRef.current = detachListeners;
+    },
+    [announce, list.id, refreshListFromServer, toast]
+  );
 
   const handleDeleteList = async () => {
-    const res = await fetch(`/api/lists/${list.id}`, { method: "DELETE" });
-    if (res.ok) {
-      toast("Wishlist deleted", "info");
-      router.push("/");
-      router.refresh();
-    } else {
-      toast("Failed to delete wishlist", "error");
+    try {
+      const res = await fetch(`/api/lists/${list.id}`, { method: "DELETE" });
+      if (res.ok) {
+        toast("Wishlist deleted", "info");
+        router.push("/");
+        router.refresh();
+      } else {
+        toast("Failed to delete wishlist", "error");
+      }
+    } catch {
+      toast("Network error while deleting wishlist", "error");
     }
   };
+
+  const rankById = useMemo(() => buildRankMap(items), [items]);
+
+  const badgeMode: PriorityBadgeMode =
+    list.priorityMode === "numerical" ? "numerical" : "tiers";
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
-    let listCopy = q
+    return q
       ? items.filter(
           (i) =>
             i.title.toLowerCase().includes(q) ||
             i.storeName.toLowerCase().includes(q) ||
             i.notes.toLowerCase().includes(q)
         )
-      : [...items];
+      : items;
+  }, [items, search]);
 
-    if (sortMode === "priority") {
-      const rank = { must_have: 0, normal: 1, low: 2 };
-      listCopy = listCopy.sort((a, b) => rank[a.priority] - rank[b.priority]);
-    } else if (sortMode === "price_asc") {
-      listCopy = listCopy.sort(
-        (a, b) =>
-          (a.priceCents ?? Number.MAX_SAFE_INTEGER) -
-          (b.priceCents ?? Number.MAX_SAFE_INTEGER)
-      );
-    } else if (sortMode === "price_desc") {
-      listCopy = listCopy.sort((a, b) => (b.priceCents ?? -1) - (a.priceCents ?? -1));
-    }
-
-    return listCopy;
-  }, [items, search, sortMode]);
-
-  const shopGroups = useMemo(
-    () => (groupByShop ? groupItemsByShop(filteredItems) : []),
-    [groupByShop, filteredItems]
+  const displayedItems = useMemo(
+    () =>
+      sortItemsForDisplay(filteredItems, {
+        sortMode,
+        priorityMode: list.priorityMode,
+        rankById,
+        preferPriorityInShop: groupMode === "shop",
+      }),
+    [filteredItems, sortMode, list.priorityMode, rankById, groupMode]
   );
+
+  const activeGroups = useMemo(() => {
+    if (groupMode === "shop") {
+      return groupItemsByShop(displayedItems);
+    }
+    if (groupMode === "priority" && list.priorityMode === "tiers") {
+      return groupItemsByPriority(displayedItems);
+    }
+    return [];
+  }, [groupMode, displayedItems, list.priorityMode]);
 
   const listTotal = useMemo(() => computeItemsTotal(items), [items]);
   const formattedListTotal = formatGroupSubtotal(
@@ -434,29 +634,52 @@ export function OwnerListClient({
     listTotal.currency
   );
 
-  const allShopsCollapsed =
-    shopGroups.length > 0 &&
-    shopGroups.every((g) => collapsedShops.has(g.key));
+  const allGroupsCollapsed =
+    activeGroups.length > 0 &&
+    activeGroups.every((g) => collapsedGroups.has(`${groupMode}:${g.key}`));
 
-  const toggleShopCollapsed = (key: string) => {
-    setCollapsedShops((prev) => {
+  const toggleGroupCollapsed = useCallback(
+    (key: string) => {
+      const scopedKey = `${groupMode}:${key}`;
+      setCollapsedGroups((prev) => {
+        const next = new Set(prev);
+        if (next.has(scopedKey)) next.delete(scopedKey);
+        else next.add(scopedKey);
+        return next;
+      });
+    },
+    [groupMode]
+  );
+
+  const toggleAllGroups = () => {
+    setCollapsedGroups((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      if (allGroupsCollapsed) {
+        for (const g of activeGroups) {
+          next.delete(`${groupMode}:${g.key}`);
+        }
+      } else {
+        for (const g of activeGroups) {
+          next.add(`${groupMode}:${g.key}`);
+        }
+      }
       return next;
     });
   };
 
-  const toggleAllShops = () => {
-    if (allShopsCollapsed) {
-      setCollapsedShops(new Set());
-    } else {
-      setCollapsedShops(new Set(shopGroups.map((g) => g.key)));
-    }
-  };
-
-  const canReorder = sortMode === "custom" && search === "" && !groupByShop;
+  const reorderModeLabel =
+    list.priorityMode === "numerical"
+      ? "Priority Order (#1–#N)"
+      : "Custom Order";
   const accent = getAccentMeta(list.accentColor);
+
+  const gridStyle = useMemo(
+    () =>
+      ({
+        "--card-min-width": `${gridCardSize}px`,
+      }) as CSSProperties,
+    [gridCardSize]
+  );
 
   const renderItemRow = (item: SerializedItem) => (
     <ItemListRow
@@ -465,26 +688,20 @@ export function OwnerListClient({
       isOwner={true}
       claimsHidden={claimsHidden}
       canClaim={false}
+      priorityBadgeMode={badgeMode}
+      priorityRank={rankById.get(item.id)}
+      hideTierPriorityInput={list.priorityMode === "numerical"}
+      reorderModeLabel={reorderModeLabel}
       canDrag={canReorder}
       isDragging={draggingId === item.id}
-      rowRef={(el) => {
-        if (el) rowElsRef.current.set(item.id, el);
-        else rowElsRef.current.delete(item.id);
-      }}
-      handleRef={(el) => {
-        if (el) handleElsRef.current.set(item.id, el);
-        else handleElsRef.current.delete(item.id);
-      }}
+      rowRef={getItemElRef(item.id)}
+      handleRef={getHandleRef(item.id)}
       onDragHandlePointerDown={handleDragHandlePointerDown}
-      onKeyboardMove={(id, dir) => handleMoveItem(id, dir, true)}
+      onKeyboardMove={handleItemMoveWithFocus}
       onQuickPatch={handleQuickPatch}
       isRefreshing={refreshingIds.has(item.id)}
       onRefresh={item.url ? handleRefreshItem : undefined}
-      onEdit={(it) => {
-        setPendingUrl("");
-        setEditItem(it);
-        setQuickAddOpen(true);
-      }}
+      onEdit={handleEditItem}
       onDelete={handleDeleteItem}
     />
   );
@@ -496,17 +713,22 @@ export function OwnerListClient({
       isOwner={true}
       claimsHidden={claimsHidden}
       canClaim={false}
+      priorityBadgeMode={badgeMode}
+      priorityRank={rankById.get(item.id)}
+      canDrag={canReorder}
+      isDragging={draggingId === item.id}
+      reorderModeLabel={reorderModeLabel}
+      cardRef={getItemElRef(item.id)}
+      handleRef={getHandleRef(item.id)}
+      onDragHandlePointerDown={handleDragHandlePointerDown}
+      onKeyboardMove={handleItemMoveWithFocus}
       isFirst={idx === 0 || !canReorder}
       isLast={idx === total - 1 || !canReorder}
       isRefreshing={refreshingIds.has(item.id)}
       onRefresh={item.url ? handleRefreshItem : undefined}
-      onEdit={(it) => {
-        setPendingUrl("");
-        setEditItem(it);
-        setQuickAddOpen(true);
-      }}
+      onEdit={handleEditItem}
       onDelete={handleDeleteItem}
-      onMove={handleMoveItem}
+      onMove={handleItemMoveWithFocus}
     />
   );
 
@@ -566,6 +788,12 @@ export function OwnerListClient({
                   <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-semibold text-muted">
                     <Eye className="h-3.5 w-3.5" />
                     Claims Revealed
+                  </span>
+                )}
+                {list.priorityMode === "numerical" && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-semibold text-fg">
+                    <ListOrdered className="h-3.5 w-3.5 text-accent" />
+                    Numerical Priority (#1–#N)
                   </span>
                 )}
                 {items.length > 0 && (
@@ -667,95 +895,68 @@ export function OwnerListClient({
 
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted">
-                {filteredItems.length} of {items.length}{" "}
+                {displayedItems.length} of {items.length}{" "}
                 {items.length === 1 ? "item" : "items"}
               </span>
               <select
                 value={sortMode}
-                onChange={(e) => setSortMode(e.target.value as SortMode)}
+                onChange={(e) => setSortMode(e.target.value as ItemSortMode)}
                 aria-label="Sort items"
                 className="rounded-xl border border-border bg-surface px-3 py-2 text-xs font-medium text-fg"
               >
-                <option value="custom">Custom Order</option>
-                <option value="priority">Must Have First</option>
+                <option value="custom">
+                  {list.priorityMode === "numerical"
+                    ? "Priority Order (#1–#N)"
+                    : "Custom Order"}
+                </option>
+                {list.priorityMode === "tiers" && (
+                  <option value="priority">Must Have First</option>
+                )}
                 <option value="price_asc">Price: Low to High</option>
                 <option value="price_desc">Price: High to Low</option>
               </select>
 
-              <button
-                type="button"
-                onClick={toggleGroupByShop}
-                aria-pressed={groupByShop}
-                title="Group items by shop"
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                  groupByShop
-                    ? "border-accent/40 bg-accent-soft text-accent"
-                    : "border-border bg-surface text-fg hover:bg-surface-2"
-                }`}
-              >
-                <Store className="h-3.5 w-3.5" />
-                <span>By Shop</span>
-              </button>
+              <GroupModeSelector
+                value={groupMode}
+                onChange={chooseGroupMode}
+                showPriorityOption={list.priorityMode === "tiers"}
+              />
 
-              {groupByShop && shopGroups.length > 1 && (
+              {groupMode !== "none" && activeGroups.length > 1 && (
                 <button
                   type="button"
-                  onClick={toggleAllShops}
-                  aria-expanded={!allShopsCollapsed}
+                  onClick={toggleAllGroups}
+                  aria-expanded={!allGroupsCollapsed}
                   title={
-                    allShopsCollapsed
-                      ? "Expand all shops"
-                      : "Collapse all shops"
+                    allGroupsCollapsed
+                      ? "Expand all groups"
+                      : "Collapse all groups"
                   }
                   className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold text-fg transition hover:bg-surface-2"
                 >
-                  {allShopsCollapsed ? (
+                  {allGroupsCollapsed ? (
                     <ChevronsUpDown className="h-3.5 w-3.5" />
                   ) : (
                     <ChevronsDownUp className="h-3.5 w-3.5" />
                   )}
                   <span className="hidden sm:inline">
-                    {allShopsCollapsed ? "Expand All" : "Collapse All"}
+                    {allGroupsCollapsed ? "Expand All" : "Collapse All"}
                   </span>
                 </button>
               )}
 
-              <div
-                role="group"
-                aria-label="Layout view"
-                className="inline-flex rounded-xl border border-border bg-surface p-0.5"
-              >
-                <button
-                  type="button"
-                  onClick={() => chooseViewMode("grid")}
-                  aria-pressed={viewMode === "grid"}
-                  title="Grid view"
-                  aria-label="Grid view"
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                    viewMode === "grid"
-                      ? "bg-surface-2 text-fg"
-                      : "text-muted hover:text-fg"
-                  }`}
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Grid</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => chooseViewMode("list")}
-                  aria-pressed={viewMode === "list"}
-                  title="List view with drag reorder & quick edit"
-                  aria-label="List view"
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                    viewMode === "list"
-                      ? "bg-surface-2 text-fg"
-                      : "text-muted hover:text-fg"
-                  }`}
-                >
-                  <ListIcon className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">List</span>
-                </button>
-              </div>
+              {viewMode === "grid" && (
+                <GridSizeSlider
+                  value={gridCardSize}
+                  onChange={handleChangeGridSize}
+                />
+              )}
+
+              <LayoutViewToggle
+                value={viewMode}
+                onChange={chooseViewMode}
+                listTitle="List view with drag reorder & quick edit"
+              />
             </div>
           </div>
         )}
@@ -788,93 +989,86 @@ export function OwnerListClient({
               Add First Item
             </button>
           </div>
-        ) : filteredItems.length === 0 ? (
+        ) : displayedItems.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border bg-surface px-6 py-10 text-center text-sm text-muted">
             No items match your filter.
           </div>
-        ) : groupByShop ? (
+        ) : groupMode !== "none" ? (
           <div className="space-y-6">
-            {viewMode === "list" && (
-              <p className="text-xs text-muted">
-                Drag handles are paused while grouping by shop — toggle{" "}
-                <strong>By Shop</strong> off in <strong>Custom Order</strong> to
-                reorder items.
-              </p>
-            )}
-            {shopGroups.map((group) => {
+            <p className="text-xs text-muted">
+              Drag handles are paused while grouping — switch Group By to{" "}
+              <strong>None</strong> in <strong>{reorderModeLabel}</strong> to
+              reorder items.
+            </p>
+            {activeGroups.map((group) => {
               const subtotal = formatGroupSubtotal(
                 group.totalCents,
                 group.currency
               );
-              const isCollapsed = collapsedShops.has(group.key);
+              const isCollapsed = collapsedGroups.has(
+                `${groupMode}:${group.key}`
+              );
               return (
-                <details
-                  key={group.key}
-                  open={!isCollapsed}
-                  className="space-y-3"
+                <CollapsibleGroupSection
+                  key={`${groupMode}:${group.key}`}
+                  groupKey={group.key}
+                  groupMode={groupMode}
+                  label={group.label}
+                  itemCount={group.items.length}
+                  subtotal={subtotal}
+                  isCollapsed={isCollapsed}
+                  onToggle={toggleGroupCollapsed}
                 >
-                  <summary
-                    onClick={(e) => {
-                      e.preventDefault();
-                      toggleShopCollapsed(group.key);
-                    }}
-                    className="flex cursor-pointer list-none flex-wrap items-center gap-2 border-b border-border/80 pb-2 select-none [&::-webkit-details-marker]:hidden"
-                  >
-                    <ChevronDown
-                      aria-hidden="true"
-                      className={`h-4 w-4 shrink-0 text-muted transition-transform duration-150 ${
-                        isCollapsed ? "-rotate-90" : "rotate-0"
-                      }`}
-                    />
-                    <Store className="h-4 w-4 shrink-0 text-accent" />
-                    <span className="text-base font-bold text-fg">
-                      {group.label}
-                    </span>
-                    <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold text-muted">
-                      {group.items.length}{" "}
-                      {group.items.length === 1 ? "item" : "items"}
-                    </span>
-                    {subtotal && (
-                      <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-semibold text-accent">
-                        {subtotal}
-                      </span>
-                    )}
-                  </summary>
                   {viewMode === "list" ? (
                     <div className="space-y-2.5 pt-1">
                       {group.items.map((item) => renderItemRow(item))}
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-5 pt-1 sm:grid-cols-2 lg:grid-cols-3">
+                    <div
+                      style={gridStyle}
+                      className={`${GRID_CONTAINER_CLASS} pt-1`}
+                    >
                       {group.items.map((item, idx) =>
                         renderItemCard(item, idx, group.items.length)
                       )}
                     </div>
                   )}
-                </details>
+                </CollapsibleGroupSection>
               );
             })}
           </div>
-        ) : viewMode === "list" ? (
+        ) : (
           <div className="space-y-2.5">
             {!canReorder ? (
               <p className="text-xs text-muted">
                 Drag handles are paused while filtering or sorting — switch back
-                to <strong>Custom Order</strong> to drag and reorder items.
+                to <strong>{reorderModeLabel}</strong> to drag and reorder
+                items.
               </p>
             ) : (
               <p className="text-xs text-muted">
-                Tip: Drag the grip handle on any row (or focus it and use Arrow
-                Up / Down) to reorder, or adjust priority, quantity, and details
-                inline.
+                Tip: Drag the grip handle on any{" "}
+                {viewMode === "grid" ? "card" : "row"} (or focus it and use
+                arrow keys) to{" "}
+                {list.priorityMode === "numerical"
+                  ? "set #1–#N priority ranks"
+                  : "reorder"}
+                {viewMode === "list"
+                  ? ", or adjust details inline"
+                  : ""}
+                .
               </p>
             )}
-            {filteredItems.map((item) => renderItemRow(item))}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredItems.map((item, idx) =>
-              renderItemCard(item, idx, filteredItems.length)
+            {viewMode === "list" ? (
+              <div className="space-y-2.5">
+                {displayedItems.map((item) => renderItemRow(item))}
+              </div>
+            ) : (
+              <div style={gridStyle} className={GRID_CONTAINER_CLASS}>
+                {displayedItems.map((item, idx) =>
+                  renderItemCard(item, idx, displayedItems.length)
+                )}
+              </div>
             )}
           </div>
         )}
@@ -888,6 +1082,7 @@ export function OwnerListClient({
           setPendingUrl("");
         }}
         defaultListId={list.id}
+        priorityMode={list.priorityMode}
         editItem={editItem}
         initialUrl={pendingUrl}
         onSaved={(saved) => handleItemSaved(saved)}
@@ -904,8 +1099,12 @@ export function OwnerListClient({
         open={settingsOpen}
         editList={list}
         onClose={() => setSettingsOpen(false)}
-        onSaved={async () => {
-          await refreshListFromServer();
+        onSaved={async (updatedList) => {
+          const surpriseChanged = updatedList.surpriseMode !== list.surpriseMode;
+          setList(updatedList);
+          if (surpriseChanged) {
+            await refreshListFromServer();
+          }
         }}
       />
     </div>

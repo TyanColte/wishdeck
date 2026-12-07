@@ -23,6 +23,8 @@ export function ModalDialog({
   maxWidthClass = "w-full max-w-lg",
 }: ModalDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -41,7 +43,7 @@ export function ModalDialog({
 
     const handleClose = () => {
       dialog.returnValue = "";
-      onClose();
+      onCloseRef.current();
     };
 
     // Fallback click-outside dismiss for browsers without closedby="any" (e.g., Safari)
@@ -80,7 +82,7 @@ export function ModalDialog({
         dialog.removeEventListener("pointerup", handlePointerUp);
       }
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <dialog

@@ -4,6 +4,8 @@ import type {
   AccentColor,
   ItemPriority,
   OccasionType,
+  PriorityMode,
+  SharedViewPreference,
   Visibility,
 } from "@/lib/types";
 import { DomainError } from "@/lib/wishlist-service";
@@ -40,6 +42,43 @@ export const VALID_PRIORITIES = new Set<ItemPriority>([
   "low",
 ]);
 
+export const VALID_PRIORITY_MODES = new Set<PriorityMode>([
+  "tiers",
+  "numerical",
+]);
+
+export const VALID_SHARED_VIEW_PREFERENCES = new Set<SharedViewPreference>([
+  "none",
+  "priority",
+  "shop",
+]);
+
+export const MAX_PRICE_CENTS = 1_000_000_000;
+
+export function optString(v: unknown): string | undefined {
+  return typeof v === "string" ? v : undefined;
+}
+
+export function parseBoundedCents(v: unknown): number | null {
+  if (
+    typeof v !== "number" ||
+    !Number.isFinite(v) ||
+    v < 0 ||
+    v > MAX_PRICE_CENTS
+  ) {
+    return null;
+  }
+  const rounded = Math.round(v);
+  return rounded <= MAX_PRICE_CENTS ? rounded : null;
+}
+
+export function noStoreJson(data: unknown, init?: ResponseInit): NextResponse {
+  const headers = new Headers(init?.headers);
+  headers.set("Cache-Control", "private, no-store");
+  headers.set("Vary", "Cookie");
+  return NextResponse.json(data, { ...init, headers });
+}
+
 export function jsonError(message: string, status = 400): NextResponse {
   return NextResponse.json({ error: message }, { status });
 }
@@ -59,7 +98,7 @@ export function handleRouteError(err: unknown): NextResponse {
 }
 
 export function sanitizeExternalUrl(raw: string | undefined | null): string {
-  const trimmed = (raw || "").trim();
+  const trimmed = (optString(raw) || "").trim();
   if (!trimmed) return "";
   try {
     const parsed = new URL(trimmed);
@@ -73,7 +112,7 @@ export function sanitizeExternalUrl(raw: string | undefined | null): string {
 }
 
 export function sanitizeImageUrlInput(raw: string | undefined | null): string {
-  const trimmed = (raw || "").trim();
+  const trimmed = (optString(raw) || "").trim();
   if (!trimmed) return "";
   if (
     /^\/api\/images\/[a-f0-9]{32}\.(?:jpg|jpeg|png|webp|gif|avif)$/.test(

@@ -25,6 +25,7 @@ import { WishdeckLogo } from "@/components/WishdeckLogo";
 import type {
   ItemPriority,
   ListOption,
+  PriorityMode,
   QuickAddTarget,
   QuickAddTargetReason,
   ScrapedMetadata,
@@ -121,6 +122,7 @@ export function ShareReceiverClient({
   const isMountedRef = useRef(true);
   const closeTimerRef = useRef<number | null>(null);
   const closeCheckTimerRef = useRef<number | null>(null);
+  const scrapeAbortRef = useRef<AbortController | null>(null);
 
   const cancelAutoClose = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -149,6 +151,8 @@ export function ShareReceiverClient({
     return () => {
       isMountedRef.current = false;
       cancelAutoClose();
+      scrapeAbortRef.current?.abort();
+      scrapeAbortRef.current = null;
     };
   }, [cancelAutoClose]);
 
@@ -173,6 +177,9 @@ export function ShareReceiverClient({
   const runScrape = useCallback(
     async (rawUrl: string, fallbackTitle: string) => {
       if (!rawUrl.trim()) return;
+      scrapeAbortRef.current?.abort();
+      const controller = new AbortController();
+      scrapeAbortRef.current = controller;
       setScraping(true);
       setScrapeWarning("");
       setImageCandidates([]);
@@ -181,9 +188,10 @@ export function ShareReceiverClient({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: rawUrl, title: fallbackTitle }),
+          signal: controller.signal,
         });
         const data = (await res.json()) as ScrapedMetadata & { error?: string };
-        if (!isMountedRef.current) return;
+        if (controller.signal.aborted || !isMountedRef.current) return;
         if (!res.ok) {
           setScrapeWarning(
             data.error || `Could not preview that link (HTTP ${res.status})`
@@ -205,13 +213,19 @@ export function ShareReceiverClient({
             "This store limits automated previews — review the details below, or upload / paste (Ctrl+V) a product image."
           );
         }
-      } catch {
-        if (isMountedRef.current) {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        if (!controller.signal.aborted && isMountedRef.current) {
           setScrapeWarning("Network error while loading link preview.");
         }
       } finally {
-        if (isMountedRef.current) {
-          setScraping(false);
+        if (scrapeAbortRef.current === controller) {
+          scrapeAbortRef.current = null;
+          if (isMountedRef.current) {
+            setScraping(false);
+          }
         }
       }
     },
@@ -280,7 +294,14 @@ export function ShareReceiverClient({
         setAvailableLists((prev) =>
           prev.some((l) => l.id === data.list!.id)
             ? prev
-            : [{ id: data.list!.id, title: data.list!.title }, ...prev]
+            : [
+                {
+                  id: data.list!.id,
+                  title: data.list!.title,
+                  priorityMode: "tiers",
+                },
+                ...prev,
+              ]
         );
         setPhase("saved");
         toast(`Saved to ${data.list.title}`, "success");
@@ -319,6 +340,9 @@ export function ShareReceiverClient({
     toast,
   ]);
 
+  const selectedListPriorityMode: PriorityMode =
+    availableLists.find((l) => l.id === targetListId)?.priorityMode ?? "tiers";
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -329,19 +353,22 @@ export function ShareReceiverClient({
     setSaving(true);
     try {
       if (editingSavedItemId) {
+        const patchBody: Record<string, unknown> = {
+          listId: targetListId || undefined,
+          title: title.trim(),
+          url: url.trim(),
+          imageUrl: imageUrl.trim(),
+          priceText: priceText.trim(),
+          storeName: storeName.trim(),
+          notes: notes.trim(),
+        };
+        if (selectedListPriorityMode === "tiers") {
+          patchBody.priority = priority;
+        }
         const res = await fetch(`/api/items/${editingSavedItemId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            listId: targetListId || undefined,
-            title: title.trim(),
-            url: url.trim(),
-            imageUrl: imageUrl.trim(),
-            priceText: priceText.trim(),
-            storeName: storeName.trim(),
-            priority,
-            notes: notes.trim(),
-          }),
+          body: JSON.stringify(patchBody),
         });
         const data = (await res.json()) as {
           item?: WishlistItem;
@@ -365,18 +392,21 @@ export function ShareReceiverClient({
       }
 
       if (!targetListId) {
+        const quickAddBody: Record<string, unknown> = {
+          url: url.trim() || undefined,
+          title: title.trim(),
+          imageUrl: imageUrl.trim() || undefined,
+          priceText: priceText.trim() || undefined,
+          storeName: storeName.trim() || undefined,
+          notes: notes.trim(),
+        };
+        if (selectedListPriorityMode === "tiers") {
+          quickAddBody.priority = priority;
+        }
         const res = await fetch("/api/quick-add", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            url: url.trim() || undefined,
-            title: title.trim(),
-            imageUrl: imageUrl.trim() || undefined,
-            priceText: priceText.trim() || undefined,
-            storeName: storeName.trim() || undefined,
-            priority,
-            notes: notes.trim(),
-          }),
+          body: JSON.stringify(quickAddBody),
         });
         const data = (await res.json()) as {
           item?: WishlistItem;
@@ -393,7 +423,9 @@ export function ShareReceiverClient({
         setSavedReason(data.targetReason || null);
         setSavedPartial(false);
         setTargetListId(data.list.id);
-        setAvailableLists([{ id: data.list.id, title: data.list.title }]);
+        setAvailableLists([
+          { id: data.list.id, title: data.list.title, priorityMode: "tiers" },
+        ]);
         setPhase("saved");
         toast(`Added to ${data.list.title}!`, "success");
         return;
@@ -408,7 +440,7 @@ export function ShareReceiverClient({
           imageUrl: imageUrl.trim(),
           priceText: priceText.trim(),
           storeName: storeName.trim(),
-          priority,
+          priority: selectedListPriorityMode === "tiers" ? priority : "normal",
           notes: notes.trim(),
         }),
       });
@@ -432,6 +464,8 @@ export function ShareReceiverClient({
       setSavedPartial(false);
       setPhase("saved");
       toast(`Added to ${matched?.title || "your wishlist"}!`, "success");
+    } catch {
+      toast("Network error while saving item", "error");
     } finally {
       setSaving(false);
     }
@@ -458,6 +492,8 @@ export function ShareReceiverClient({
       setTargetListId(newListId);
       setSavedReason(null);
       toast(`Moved to ${target?.title || "wishlist"}`, "success");
+    } catch {
+      toast("Network error while moving item", "error");
     } finally {
       setMovingList(false);
     }
@@ -492,6 +528,8 @@ export function ShareReceiverClient({
         setPhase("form");
         router.replace("/share");
       }
+    } catch {
+      toast("Network error while removing saved item", "error");
     } finally {
       setUndoing(false);
     }
@@ -903,24 +941,28 @@ export function ShareReceiverClient({
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="share-priority"
-                    className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted"
-                  >
+                  <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">
                     Priority
-                  </label>
-                  <select
-                    id="share-priority"
-                    value={priority}
-                    onChange={(e) =>
-                      setPriority(e.target.value as ItemPriority)
-                    }
-                    className="w-full rounded-xl border border-border bg-bg px-3 py-2 text-sm text-fg"
-                  >
-                    <option value="normal">Normal</option>
-                    <option value="must_have">Must Have ★</option>
-                    <option value="low">Nice to Have</option>
-                  </select>
+                  </span>
+                  {selectedListPriorityMode === "numerical" ? (
+                    <p className="rounded-xl border border-border bg-surface-2/50 px-3 py-2 text-xs text-muted">
+                      Ranked #1–#N by drag order on the wishlist.
+                    </p>
+                  ) : (
+                    <select
+                      id="share-priority"
+                      aria-label="Priority"
+                      value={priority}
+                      onChange={(e) =>
+                        setPriority(e.target.value as ItemPriority)
+                      }
+                      className="w-full rounded-xl border border-border bg-bg px-3 py-2 text-sm text-fg"
+                    >
+                      <option value="normal">Normal</option>
+                      <option value="must_have">Must Have ★</option>
+                      <option value="low">Nice to Have</option>
+                    </select>
+                  )}
                 </div>
               </div>
 

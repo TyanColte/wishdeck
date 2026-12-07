@@ -1,9 +1,12 @@
-import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb, nowIso } from "@/lib/db";
 import {
+  checkRateLimit,
   handleRouteError,
   jsonError,
+  noStoreJson,
+  optString,
+  parseBoundedCents,
   parsePositiveInt,
   sanitizeExternalUrl,
   sanitizeImageUrlInput,
@@ -12,7 +15,7 @@ import {
 import { cacheRemoteImage, cleanupUnusedImages } from "@/lib/images";
 import { parsePrice } from "@/lib/scraper";
 import type { ItemPriority } from "@/lib/types";
-import { mapItemRow } from "@/lib/wishlist-service";
+import { type ItemRow, serializeItemForOwner } from "@/lib/wishlist-service";
 
 export async function PATCH(
   request: Request,
@@ -31,45 +34,19 @@ export async function PATCH(
          JOIN lists l ON l.id = i.list_id
          WHERE i.id = ?`
       )
-      .get(id) as
-      | {
-          id: string;
-          list_id: string;
-          owner_id: string;
-          title: string;
-          url: string;
-          image_url: string;
-          price_text: string;
-          price_cents: number | null;
-          currency: string;
-          store_name: string;
-          notes: string;
-          quantity: number;
-          priority: ItemPriority;
-          sort_order: number;
-        }
-      | undefined;
+      .get(id) as (ItemRow & { owner_id: string }) | undefined;
 
     if (!existing) return jsonError("Item not found", 404);
     if (existing.owner_id !== user.id) return jsonError("Forbidden", 403);
 
-    const body = (await request.json()) as {
-      listId?: string;
-      title?: string;
-      url?: string;
-      imageUrl?: string;
-      priceText?: string;
-      priceCents?: number | null;
-      currency?: string;
-      storeName?: string;
-      notes?: string;
-      quantity?: number;
-      priority?: ItemPriority;
-      sortOrder?: number;
-      moveDirection?: "up" | "down";
-    };
+    const rawBody: unknown = await request.json();
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return jsonError("Invalid JSON request body", 400);
+    }
+    const body = rawBody as Record<string, unknown>;
 
-    if (body.moveDirection === "up" || body.moveDirection === "down") {
+    const moveDirection = optString(body.moveDirection);
+    if (moveDirection === "up" || moveDirection === "down") {
       db.transaction(() => {
         const siblings = db
           .prepare(
@@ -81,7 +58,7 @@ export async function PATCH(
 
         const idx = siblings.findIndex((s) => s.id === id);
         if (idx !== -1) {
-          const targetIdx = body.moveDirection === "up" ? idx - 1 : idx + 1;
+          const targetIdx = moveDirection === "up" ? idx - 1 : idx + 1;
           if (targetIdx >= 0 && targetIdx < siblings.length) {
             const temp = siblings[idx];
             siblings[idx] = siblings[targetIdx];
@@ -103,14 +80,13 @@ export async function PATCH(
 
       const updated = db
         .prepare("SELECT * FROM items WHERE id = ?")
-        .get(id) as never;
-      return NextResponse.json({ item: mapItemRow(updated) });
+        .get(id) as ItemRow;
+      return noStoreJson({ item: serializeItemForOwner(updated, user) });
     }
 
+    const titleInput = optString(body.title);
     const nextTitle =
-      body.title !== undefined
-        ? body.title.trim().slice(0, 240)
-        : existing.title;
+      titleInput !== undefined ? titleInput.trim().slice(0, 240) : existing.title;
     if (!nextTitle) return jsonError("Item title cannot be empty", 400);
 
     const nextQuantity =
@@ -121,35 +97,44 @@ export async function PATCH(
       return jsonError("Quantity must be a positive integer between 1 and 99", 400);
     }
 
+    const urlInput = optString(body.url);
     const nextUrl =
-      body.url !== undefined ? sanitizeExternalUrl(body.url) : existing.url;
+      urlInput !== undefined ? sanitizeExternalUrl(urlInput) : existing.url;
 
     let nextImage = existing.image_url;
     let oldImageToCleanup = "";
-    if (body.imageUrl !== undefined) {
-      const cleaned = sanitizeImageUrlInput(body.imageUrl);
+    const imageUrlInput = optString(body.imageUrl);
+    if (imageUrlInput !== undefined) {
+      const cleaned = sanitizeImageUrlInput(imageUrlInput);
       if (cleaned !== existing.image_url) {
+        if (cleaned && /^https?:\/\//i.test(cleaned)) {
+          if (!checkRateLimit(`image-cache:${user.id}`, 60, 60_000)) {
+            return jsonError("Rate limit exceeded. Please wait a moment.", 429);
+          }
+          nextImage = await cacheRemoteImage(cleaned);
+        } else {
+          nextImage = cleaned;
+        }
         oldImageToCleanup = existing.image_url;
-        nextImage = cleaned ? await cacheRemoteImage(cleaned) : "";
       }
     }
 
+    const priceTextInput = optString(body.priceText);
+    const currencyInput = optString(body.currency);
     let nextPriceText =
-      body.priceText !== undefined
-        ? body.priceText.trim().slice(0, 40)
+      priceTextInput !== undefined
+        ? priceTextInput.trim().slice(0, 40)
         : existing.price_text;
     let nextCurrency =
-      body.currency !== undefined
-        ? body.currency.trim().toUpperCase().slice(0, 6) || "USD"
+      currencyInput !== undefined
+        ? currencyInput.trim().toUpperCase().slice(0, 6) || "USD"
         : existing.currency;
     let nextPriceCents =
       body.priceCents !== undefined
-        ? typeof body.priceCents === "number" && Number.isFinite(body.priceCents)
-          ? Math.max(0, Math.round(body.priceCents))
-          : null
+        ? parseBoundedCents(body.priceCents)
         : existing.price_cents;
 
-    if (body.priceText !== undefined && body.priceCents === undefined) {
+    if (priceTextInput !== undefined && body.priceCents === undefined) {
       if (nextPriceText === "") {
         nextPriceCents = null;
       } else {
@@ -158,24 +143,27 @@ export async function PATCH(
           nextPriceCents = parsed.priceCents;
           nextPriceText = parsed.priceText;
           nextCurrency = parsed.currency;
+        } else {
+          nextPriceCents = null;
         }
       }
     }
 
+    const storeNameInput = optString(body.storeName);
     const nextStoreName =
-      body.storeName !== undefined
-        ? body.storeName.trim().slice(0, 80)
+      storeNameInput !== undefined
+        ? storeNameInput.trim().slice(0, 80)
         : existing.store_name;
+    const notesInput = optString(body.notes);
     const nextNotes =
-      body.notes !== undefined
-        ? body.notes.trim().slice(0, 1000)
-        : existing.notes;
+      notesInput !== undefined ? notesInput.trim().slice(0, 1000) : existing.notes;
     let nextListId = existing.list_id;
     let movedToNewList = false;
-    if (body.listId !== undefined && body.listId !== existing.list_id) {
+    const listIdInput = optString(body.listId);
+    if (listIdInput !== undefined && listIdInput !== existing.list_id) {
       const targetList = db
         .prepare("SELECT id, owner_id FROM lists WHERE id = ?")
-        .get(body.listId) as { id: string; owner_id: string } | undefined;
+        .get(listIdInput) as { id: string; owner_id: string } | undefined;
       if (!targetList) {
         return jsonError("Target wishlist not found", 404);
       }
@@ -186,9 +174,10 @@ export async function PATCH(
       movedToNewList = true;
     }
 
+    const priorityInput = optString(body.priority) as ItemPriority | undefined;
     const nextPriority =
-      body.priority && VALID_PRIORITIES.has(body.priority)
-        ? body.priority
+      priorityInput && VALID_PRIORITIES.has(priorityInput)
+        ? priorityInput
         : existing.priority;
     let nextSortOrder =
       typeof body.sortOrder === "number" && Number.isFinite(body.sortOrder)
@@ -243,8 +232,8 @@ export async function PATCH(
 
     const updated = db
       .prepare("SELECT * FROM items WHERE id = ?")
-      .get(id) as never;
-    return NextResponse.json({ item: mapItemRow(updated) });
+      .get(id) as ItemRow;
+    return noStoreJson({ item: serializeItemForOwner(updated, user) });
   } catch (err) {
     return handleRouteError(err);
   }
@@ -286,7 +275,7 @@ export async function DELETE(
       await cleanupUnusedImages([existing.image_url]);
     }
 
-    return NextResponse.json({ ok: true });
+    return noStoreJson({ ok: true });
   } catch (err) {
     return handleRouteError(err);
   }

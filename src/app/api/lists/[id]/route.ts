@@ -4,12 +4,22 @@ import { createShareSlug, getDb, nowIso } from "@/lib/db";
 import {
   handleRouteError,
   jsonError,
+  noStoreJson,
+  optString,
   VALID_ACCENTS,
   VALID_OCCASIONS,
+  VALID_PRIORITY_MODES,
+  VALID_SHARED_VIEW_PREFERENCES,
   VALID_VISIBILITIES,
 } from "@/lib/http";
 import { cleanupUnusedImages } from "@/lib/images";
-import type { AccentColor, OccasionType, Visibility } from "@/lib/types";
+import type {
+  AccentColor,
+  OccasionType,
+  PriorityMode,
+  SharedViewPreference,
+  Visibility,
+} from "@/lib/types";
 import {
   getListForViewer,
   mapListRow,
@@ -36,7 +46,7 @@ export async function GET(
 
     touchListActivity(id);
 
-    return NextResponse.json(payload);
+    return noStoreJson(payload);
   } catch (err) {
     return handleRouteError(err);
   }
@@ -67,51 +77,53 @@ export async function PATCH(
           share_slug: string;
           surprise_mode: number;
           allow_guest_claims: number;
+          priority_mode: PriorityMode;
+          shared_view_preference: SharedViewPreference;
         }
       | undefined;
 
     if (!existing) return jsonError("Wishlist not found", 404);
     if (existing.owner_id !== user.id) return jsonError("Forbidden", 403);
 
-    const body = (await request.json()) as {
-      title?: string;
-      description?: string;
-      occasion?: OccasionType;
-      eventDate?: string | null;
-      accentColor?: AccentColor;
-      visibility?: Visibility;
-      surpriseMode?: boolean;
-      allowGuestClaims?: boolean;
-      regenerateSlug?: boolean;
-    };
+    const rawBody: unknown = await request.json();
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return jsonError("Invalid JSON request body", 400);
+    }
+    const body = rawBody as Record<string, unknown>;
 
+    const titleInput = optString(body.title);
     const nextTitle =
-      body.title !== undefined
-        ? body.title.trim().slice(0, 120)
+      titleInput !== undefined
+        ? titleInput.trim().slice(0, 120)
         : existing.title;
     if (!nextTitle) return jsonError("List title cannot be empty", 400);
 
+    const descriptionInput = optString(body.description);
     const nextDescription =
-      body.description !== undefined
-        ? body.description.trim().slice(0, 600)
+      descriptionInput !== undefined
+        ? descriptionInput.trim().slice(0, 600)
         : existing.description;
+    const occasionInput = optString(body.occasion) as OccasionType | undefined;
     const nextOccasion =
-      body.occasion && VALID_OCCASIONS.has(body.occasion)
-        ? body.occasion
+      occasionInput && VALID_OCCASIONS.has(occasionInput)
+        ? occasionInput
         : existing.occasion;
+    const accentInput = optString(body.accentColor) as AccentColor | undefined;
     const nextAccent =
-      body.accentColor && VALID_ACCENTS.has(body.accentColor)
-        ? body.accentColor
+      accentInput && VALID_ACCENTS.has(accentInput)
+        ? accentInput
         : existing.accent_color;
+    const visibilityInput = optString(body.visibility) as Visibility | undefined;
     const nextVisibility =
-      body.visibility && VALID_VISIBILITIES.has(body.visibility)
-        ? body.visibility
+      visibilityInput && VALID_VISIBILITIES.has(visibilityInput)
+        ? visibilityInput
         : existing.visibility;
+    const eventDateInput = optString(body.eventDate);
     const nextEventDate =
-      body.eventDate === null || body.eventDate === ""
+      body.eventDate === null || eventDateInput === ""
         ? null
-        : body.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(body.eventDate)
-          ? body.eventDate
+        : eventDateInput && /^\d{4}-\d{2}-\d{2}$/.test(eventDateInput)
+          ? eventDateInput
           : existing.event_date;
     const nextSurprise =
       body.surpriseMode !== undefined
@@ -125,6 +137,21 @@ export async function PATCH(
           ? 1
           : 0
         : existing.allow_guest_claims;
+    const priorityModeInput = optString(body.priorityMode) as
+      | PriorityMode
+      | undefined;
+    const nextPriorityMode =
+      priorityModeInput && VALID_PRIORITY_MODES.has(priorityModeInput)
+        ? priorityModeInput
+        : existing.priority_mode;
+    const sharedViewPrefInput = optString(body.sharedViewPreference) as
+      | SharedViewPreference
+      | undefined;
+    const nextSharedViewPreference =
+      sharedViewPrefInput &&
+      VALID_SHARED_VIEW_PREFERENCES.has(sharedViewPrefInput)
+        ? sharedViewPrefInput
+        : existing.shared_view_preference;
     const nextSlug = body.regenerateSlug
       ? createShareSlug()
       : existing.share_slug;
@@ -132,7 +159,7 @@ export async function PATCH(
     const now = nowIso();
     db.prepare(
       `UPDATE lists
-       SET title = ?, description = ?, occasion = ?, event_date = ?, accent_color = ?, visibility = ?, share_slug = ?, surprise_mode = ?, allow_guest_claims = ?, updated_at = ?, last_active_at = ?
+       SET title = ?, description = ?, occasion = ?, event_date = ?, accent_color = ?, visibility = ?, share_slug = ?, surprise_mode = ?, allow_guest_claims = ?, priority_mode = ?, shared_view_preference = ?, updated_at = ?, last_active_at = ?
        WHERE id = ?`
     ).run(
       nextTitle,
@@ -144,6 +171,8 @@ export async function PATCH(
       nextSlug,
       nextSurprise,
       nextAllowGuest,
+      nextPriorityMode,
+      nextSharedViewPreference,
       now,
       now,
       id

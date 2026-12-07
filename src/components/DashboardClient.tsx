@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import {
   BookmarkMinus,
   Calendar,
@@ -35,6 +36,7 @@ export function DashboardClient({
   initialOwned,
   initialSaved,
 }: DashboardClientProps) {
+  const router = useRouter();
   const { toast } = useToast();
   const [ownedLists, setOwnedLists] = useState<WishlistSummary[]>(initialOwned);
   const [savedLists, setSavedLists] = useState<WishlistSummary[]>(initialSaved);
@@ -42,6 +44,14 @@ export function DashboardClient({
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [pendingUrl, setPendingUrl] = useState("");
   const [shareList, setShareList] = useState<Wishlist | null>(null);
+
+  useEffect(() => {
+    setOwnedLists(initialOwned);
+  }, [initialOwned]);
+
+  useEffect(() => {
+    setSavedLists(initialSaved);
+  }, [initialSaved]);
 
   const handleListSaved = (saved: Wishlist) => {
     setOwnedLists((prev) => {
@@ -73,6 +83,10 @@ export function DashboardClient({
     },
     listId: string
   ) => {
+    if (!ownedLists.some((l) => l.id === listId)) {
+      router.refresh();
+      return;
+    }
     setOwnedLists((prev) =>
       prev.map((l) => {
         if (l.id !== listId) return l;
@@ -113,12 +127,16 @@ export function DashboardClient({
   };
 
   const handleUnsave = async (slug: string, listId: string) => {
-    const res = await fetch(`/api/shared/${slug}/save`, { method: "DELETE" });
-    if (res.ok) {
-      setSavedLists((prev) => prev.filter((l) => l.id !== listId));
-      toast("Removed from saved lists", "info");
-    } else {
-      toast("Could not remove saved list", "error");
+    try {
+      const res = await fetch(`/api/shared/${slug}/save`, { method: "DELETE" });
+      if (res.ok) {
+        setSavedLists((prev) => prev.filter((l) => l.id !== listId));
+        toast("Removed from saved lists", "info");
+      } else {
+        toast("Could not remove saved list", "error");
+      }
+    } catch {
+      toast("Network error while removing saved list", "error");
     }
   };
 

@@ -1,33 +1,57 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import {
   Bookmark,
   BookmarkCheck,
   Calendar,
-  ChevronDown,
   ChevronsDownUp,
   ChevronsUpDown,
   ExternalLink,
   Gift,
-  LayoutGrid,
-  List as ListIcon,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
-  Store,
   User as UserIcon,
 } from "lucide-react";
 import { ClaimModal } from "@/components/ClaimModal";
+import {
+  clampGridCardSize,
+  GRID_CARD_SIZE_DEFAULT,
+  GRID_CARD_SIZE_STORAGE_KEY,
+  GridSizeSlider,
+} from "@/components/GridSizeSlider";
 import { ItemCard } from "@/components/ItemCard";
 import { ItemListRow } from "@/components/ItemListRow";
+import {
+  CollapsibleGroupSection,
+  GRID_CONTAINER_CLASS,
+  GroupModeSelector,
+  LayoutViewToggle,
+  type ListViewMode,
+} from "@/components/ListViewHelpers";
 import { Navbar } from "@/components/Navbar";
+import type { PriorityBadgeMode } from "@/components/PriorityBadge";
 import { useToast } from "@/components/ToastProvider";
 import { getAccentMeta, getOccasionLabel } from "@/components/ui-constants";
 import {
+  buildRankMap,
   computeItemsTotal,
   formatGroupSubtotal,
+  getPreferredSharedView,
+  groupItemsByPriority,
   groupItemsByShop,
+  sortItemsForDisplay,
+  type ItemGroupMode,
+  type ItemSortMode,
 } from "@/lib/item-grouping";
 import type {
   ClaimSummary,
@@ -42,7 +66,7 @@ interface SharedListClientProps {
 }
 
 type FilterTab = "all" | "available" | "claimed" | "mine";
-type ViewMode = "grid" | "list";
+type ViewMode = ListViewMode;
 
 export function SharedListClient({
   viewer,
@@ -51,14 +75,27 @@ export function SharedListClient({
   const { toast } = useToast();
   const [payload, setPayload] = useState<SerializedListPayload>(initialPayload);
   const [filter, setFilter] = useState<FilterTab>("all");
+  const initialPreferred = getPreferredSharedView(
+    initialPayload.list.priorityMode,
+    initialPayload.list.sharedViewPreference
+  );
+  const [sortMode, setSortMode] = useState<ItemSortMode>(
+    initialPreferred.sortMode
+  );
+  const [groupMode, setGroupMode] = useState<ItemGroupMode>(
+    initialPreferred.groupMode
+  );
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
-  const [groupByShop, setGroupByShop] = useState(false);
-  const [collapsedShops, setCollapsedShops] = useState<Set<string>>(
+  const [gridCardSize, setGridCardSize] = useState<number>(
+    GRID_CARD_SIZE_DEFAULT
+  );
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
     () => new Set()
   );
   const [claimItem, setClaimItem] = useState<SerializedItem | null>(null);
   const [savingList, setSavingList] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const hasUserCustomizedView = useRef(false);
 
   useEffect(() => {
     try {
@@ -66,36 +103,64 @@ export function SharedListClient({
       if (saved === "list" || saved === "grid") {
         setViewMode(saved);
       }
-      if (localStorage.getItem("wishdeck-group-by-shop") === "1") {
-        setGroupByShop(true);
+      const savedSize = localStorage.getItem(GRID_CARD_SIZE_STORAGE_KEY);
+      if (savedSize !== null) {
+        setGridCardSize(clampGridCardSize(Number(savedSize)));
       }
     } catch {
       // Ignore storage errors
     }
   }, []);
 
-  const chooseViewMode = (mode: ViewMode) => {
+  const chooseViewMode = useCallback((mode: ViewMode) => {
     setViewMode(mode);
     try {
       localStorage.setItem("wishdeck-view-mode", mode);
     } catch {
       // Ignore storage errors
     }
-  };
+  }, []);
 
-  const toggleGroupByShop = () => {
-    setGroupByShop((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem("wishdeck-group-by-shop", next ? "1" : "0");
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-  };
+  const handleChangeGridSize = useCallback((nextSize: number) => {
+    const clamped = clampGridCardSize(nextSize);
+    setGridCardSize(clamped);
+    try {
+      localStorage.setItem(GRID_CARD_SIZE_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleChangeSort = useCallback((next: ItemSortMode) => {
+    hasUserCustomizedView.current = true;
+    setSortMode(next);
+  }, []);
+
+  const handleChangeGroup = useCallback((next: ItemGroupMode) => {
+    hasUserCustomizedView.current = true;
+    setGroupMode(next);
+  }, []);
 
   const { list, owner, isOwner, isSaved, claimsHidden, items } = payload;
+
+  const preferred = useMemo(
+    () =>
+      getPreferredSharedView(list.priorityMode, list.sharedViewPreference),
+    [list.priorityMode, list.sharedViewPreference]
+  );
+
+  const handleResetPreferredView = () => {
+    hasUserCustomizedView.current = false;
+    setSortMode(preferred.sortMode);
+    setGroupMode(preferred.groupMode);
+  };
+
+  useEffect(() => {
+    if (list.priorityMode === "numerical") {
+      if (groupMode === "priority") setGroupMode("none");
+      if (sortMode === "priority") setSortMode("custom");
+    }
+  }, [list.priorityMode, groupMode, sortMode]);
 
   const inFlightRef = useRef(false);
   const lastRefreshAtRef = useRef(0);
@@ -125,6 +190,14 @@ export function SharedListClient({
           const next = (await res.json()) as SerializedListPayload;
           if (!controller.signal.aborted) {
             setPayload(next);
+            if (!hasUserCustomizedView.current) {
+              const nextPref = getPreferredSharedView(
+                next.list.priorityMode,
+                next.list.sharedViewPreference
+              );
+              setSortMode(nextPref.sortMode);
+              setGroupMode(nextPref.groupMode);
+            }
           }
         }
       } catch (err) {
@@ -165,14 +238,18 @@ export function SharedListClient({
     };
   }, [refreshLive]);
 
-  const updateItemSummary = (itemId: string, summary: ClaimSummary) => {
+  const updateItemSummary = useCallback((itemId: string, summary: ClaimSummary) => {
     setPayload((prev) => ({
       ...prev,
       items: prev.items.map((it) =>
         it.id === itemId ? { ...it, claimSummary: summary } : it
       ),
     }));
-  };
+  }, []);
+
+  const handleOpenClaim = useCallback((it: SerializedItem) => {
+    setClaimItem(it);
+  }, []);
 
   const handleToggleSave = async () => {
     if (!viewer) return;
@@ -193,42 +270,60 @@ export function SharedListClient({
       } else {
         toast("Could not update saved state", "error");
       }
+    } catch {
+      toast("Network error while updating saved state", "error");
     } finally {
       setSavingList(false);
     }
   };
 
-  const handleUpgradeClaim = async (itemId: string, claimId: string) => {
-    const res = await fetch(`/api/claims/${claimId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "purchased" }),
-    });
-    const data = (await res.json()) as {
-      claimSummary?: ClaimSummary;
-      error?: string;
-    };
-    if (res.ok && data.claimSummary) {
-      updateItemSummary(itemId, data.claimSummary);
-      toast("Marked as purchased!", "success");
-    } else {
-      toast(data.error || "Could not update claim", "error");
-    }
-  };
+  const handleUpgradeClaim = useCallback(
+    async (itemId: string, claimId: string) => {
+      try {
+        const res = await fetch(`/api/claims/${claimId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "purchased" }),
+        });
+        const data = (await res.json()) as {
+          claimSummary?: ClaimSummary;
+          error?: string;
+        };
+        if (res.ok && data.claimSummary) {
+          updateItemSummary(itemId, data.claimSummary);
+          toast("Marked as purchased!", "success");
+        } else {
+          toast(data.error || "Could not update claim", "error");
+        }
+      } catch {
+        toast("Network error while updating claim", "error");
+      }
+    },
+    [toast, updateItemSummary]
+  );
 
-  const handleReleaseClaim = async (itemId: string, claimId: string) => {
-    const res = await fetch(`/api/claims/${claimId}`, { method: "DELETE" });
-    const data = (await res.json()) as {
-      claimSummary?: ClaimSummary;
-      error?: string;
-    };
-    if (res.ok && data.claimSummary) {
-      updateItemSummary(itemId, data.claimSummary);
-      toast("Claim released — item is available again", "info");
-    } else {
-      toast(data.error || "Could not release claim", "error");
-    }
-  };
+  const handleReleaseClaim = useCallback(
+    async (itemId: string, claimId: string) => {
+      try {
+        const res = await fetch(`/api/claims/${claimId}`, {
+          method: "DELETE",
+        });
+        const data = (await res.json()) as {
+          claimSummary?: ClaimSummary;
+          error?: string;
+        };
+        if (res.ok && data.claimSummary) {
+          updateItemSummary(itemId, data.claimSummary);
+          toast("Claim released — item is available again", "info");
+        } else {
+          toast(data.error || "Could not release claim", "error");
+        }
+      } catch {
+        toast("Network error while releasing claim", "error");
+      }
+    },
+    [toast, updateItemSummary]
+  );
 
   const stats = useMemo(() => {
     if (claimsHidden) return null;
@@ -245,6 +340,15 @@ export function SharedListClient({
     return { available, reserved, purchased };
   }, [items, claimsHidden]);
 
+  const rankById = useMemo(() => buildRankMap(items), [items]);
+
+  const badgeMode: PriorityBadgeMode =
+    list.priorityMode === "numerical"
+      ? list.sharedViewPreference === "none"
+        ? "hidden"
+        : "numerical"
+      : "tiers";
+
   const filteredItems = useMemo(() => {
     if (claimsHidden || filter === "all") return items;
     return items.filter((item) => {
@@ -257,10 +361,26 @@ export function SharedListClient({
     });
   }, [items, claimsHidden, filter]);
 
-  const shopGroups = useMemo(
-    () => (groupByShop ? groupItemsByShop(filteredItems) : []),
-    [groupByShop, filteredItems]
+  const displayedItems = useMemo(
+    () =>
+      sortItemsForDisplay(filteredItems, {
+        sortMode,
+        priorityMode: list.priorityMode,
+        rankById,
+        preferPriorityInShop: groupMode === "shop",
+      }),
+    [filteredItems, sortMode, list.priorityMode, rankById, groupMode]
   );
+
+  const activeGroups = useMemo(() => {
+    if (groupMode === "shop") {
+      return groupItemsByShop(displayedItems);
+    }
+    if (groupMode === "priority" && list.priorityMode === "tiers") {
+      return groupItemsByPriority(displayedItems);
+    }
+    return [];
+  }, [groupMode, displayedItems, list.priorityMode]);
 
   const listTotal = useMemo(() => computeItemsTotal(items), [items]);
   const formattedListTotal = formatGroupSubtotal(
@@ -268,26 +388,50 @@ export function SharedListClient({
     listTotal.currency
   );
 
-  const allShopsCollapsed =
-    shopGroups.length > 0 &&
-    shopGroups.every((g) => collapsedShops.has(g.key));
+  const allGroupsCollapsed =
+    activeGroups.length > 0 &&
+    activeGroups.every((g) => collapsedGroups.has(`${groupMode}:${g.key}`));
 
-  const toggleShopCollapsed = (key: string) => {
-    setCollapsedShops((prev) => {
+  const toggleGroupCollapsed = useCallback(
+    (key: string) => {
+      const scopedKey = `${groupMode}:${key}`;
+      setCollapsedGroups((prev) => {
+        const next = new Set(prev);
+        if (next.has(scopedKey)) next.delete(scopedKey);
+        else next.add(scopedKey);
+        return next;
+      });
+    },
+    [groupMode]
+  );
+
+  const toggleAllGroups = () => {
+    setCollapsedGroups((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      if (allGroupsCollapsed) {
+        for (const g of activeGroups) {
+          next.delete(`${groupMode}:${g.key}`);
+        }
+      } else {
+        for (const g of activeGroups) {
+          next.add(`${groupMode}:${g.key}`);
+        }
+      }
       return next;
     });
   };
 
-  const toggleAllShops = () => {
-    if (allShopsCollapsed) {
-      setCollapsedShops(new Set());
-    } else {
-      setCollapsedShops(new Set(shopGroups.map((g) => g.key)));
-    }
-  };
+  const showNonPreferredNotice =
+    list.sharedViewPreference !== "none" &&
+    (sortMode !== preferred.sortMode || groupMode !== preferred.groupMode);
+
+  const gridStyle = useMemo(
+    () =>
+      ({
+        "--card-min-width": `${gridCardSize}px`,
+      }) as CSSProperties,
+    [gridCardSize]
+  );
 
   const accent = getAccentMeta(list.accentColor);
   const canClaim =
@@ -300,7 +444,9 @@ export function SharedListClient({
       isOwner={false}
       claimsHidden={claimsHidden}
       canClaim={canClaim}
-      onOpenClaim={(it) => setClaimItem(it)}
+      priorityBadgeMode={badgeMode}
+      priorityRank={rankById.get(item.id)}
+      onOpenClaim={handleOpenClaim}
       onUpgradeClaim={handleUpgradeClaim}
       onReleaseClaim={handleReleaseClaim}
     />
@@ -313,7 +459,9 @@ export function SharedListClient({
       isOwner={false}
       claimsHidden={claimsHidden}
       canClaim={canClaim}
-      onOpenClaim={(it) => setClaimItem(it)}
+      priorityBadgeMode={badgeMode}
+      priorityRank={rankById.get(item.id)}
+      onOpenClaim={handleOpenClaim}
       onUpgradeClaim={handleUpgradeClaim}
       onReleaseClaim={handleReleaseClaim}
     />
@@ -505,86 +653,102 @@ export function SharedListClient({
             )}
 
             <div className="ml-auto flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={toggleGroupByShop}
-                aria-pressed={groupByShop}
-                title="Group items by shop"
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                  groupByShop
-                    ? "border-accent/40 bg-accent-soft text-accent"
-                    : "border-border bg-surface text-fg hover:bg-surface-2"
-                }`}
+              <select
+                value={sortMode}
+                onChange={(e) =>
+                  handleChangeSort(e.target.value as ItemSortMode)
+                }
+                aria-label="Sort items"
+                className="rounded-xl border border-border bg-surface px-3 py-1.5 text-xs font-medium text-fg"
               >
-                <Store className="h-3.5 w-3.5" />
-                <span>By Shop</span>
-              </button>
+                {list.priorityMode === "numerical" ? (
+                  <>
+                    <option value="custom">
+                      {list.sharedViewPreference === "none"
+                        ? "Owner's Order"
+                        : "Numerical Priority (#1–#N)"}
+                    </option>
+                    <option value="price_asc">Price: Low to High</option>
+                    <option value="price_desc">Price: High to Low</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="priority">Priority (Must Have First)</option>
+                    <option value="custom">Owner&apos;s Order</option>
+                    <option value="price_asc">Price: Low to High</option>
+                    <option value="price_desc">Price: High to Low</option>
+                  </>
+                )}
+              </select>
 
-              {groupByShop && shopGroups.length > 1 && (
+              <GroupModeSelector
+                value={groupMode}
+                onChange={handleChangeGroup}
+                showPriorityOption={list.priorityMode === "tiers"}
+                compact
+              />
+
+              {groupMode !== "none" && activeGroups.length > 1 && (
                 <button
                   type="button"
-                  onClick={toggleAllShops}
-                  aria-expanded={!allShopsCollapsed}
+                  onClick={toggleAllGroups}
+                  aria-expanded={!allGroupsCollapsed}
                   title={
-                    allShopsCollapsed
-                      ? "Expand all shops"
-                      : "Collapse all shops"
+                    allGroupsCollapsed
+                      ? "Expand all groups"
+                      : "Collapse all groups"
                   }
                   className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition hover:bg-surface-2"
                 >
-                  {allShopsCollapsed ? (
+                  {allGroupsCollapsed ? (
                     <ChevronsUpDown className="h-3.5 w-3.5" />
                   ) : (
                     <ChevronsDownUp className="h-3.5 w-3.5" />
                   )}
                   <span className="hidden sm:inline">
-                    {allShopsCollapsed ? "Expand All" : "Collapse All"}
+                    {allGroupsCollapsed ? "Expand All" : "Collapse All"}
                   </span>
                 </button>
               )}
 
-              <div
-                role="group"
-                aria-label="Layout view"
-                className="inline-flex rounded-xl border border-border bg-surface p-0.5"
-              >
-              <button
-                type="button"
-                onClick={() => chooseViewMode("grid")}
-                aria-pressed={viewMode === "grid"}
-                title="Grid view"
-                aria-label="Grid view"
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                  viewMode === "grid"
-                    ? "bg-surface-2 text-fg"
-                    : "text-muted hover:text-fg"
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Grid</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => chooseViewMode("list")}
-                aria-pressed={viewMode === "list"}
-                title="List view"
-                aria-label="List view"
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                  viewMode === "list"
-                    ? "bg-surface-2 text-fg"
-                    : "text-muted hover:text-fg"
-                }`}
-              >
-                <ListIcon className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">List</span>
-              </button>
-              </div>
+              {viewMode === "grid" && (
+                <GridSizeSlider
+                  value={gridCardSize}
+                  onChange={handleChangeGridSize}
+                />
+              )}
+
+              <LayoutViewToggle
+                value={viewMode}
+                onChange={chooseViewMode}
+              />
             </div>
           </div>
         )}
 
+        {items.length > 0 && showNonPreferredNotice && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-2/50 px-3.5 py-2 text-xs text-muted">
+            <span>
+              Viewing a custom sort — {owner.displayName}&apos;s preferred view
+              for this list is{" "}
+              <strong className="font-semibold text-fg">
+                {preferred.label}
+              </strong>
+              .
+            </span>
+            <button
+              type="button"
+              onClick={handleResetPreferredView}
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-fg transition hover:bg-surface-2"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset to preferred view
+            </button>
+          </div>
+        )}
+
         {/* Items Grid / List */}
-        {filteredItems.length === 0 ? (
+        {displayedItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface px-6 py-14 text-center">
             <Gift className="h-10 w-10 text-muted/60" />
             <p className="mt-3 text-sm font-medium text-muted">
@@ -593,67 +757,50 @@ export function SharedListClient({
                 : "No items match that filter."}
             </p>
           </div>
-        ) : groupByShop ? (
+        ) : groupMode !== "none" ? (
           <div className="space-y-6">
-            {shopGroups.map((group) => {
+            {activeGroups.map((group) => {
               const subtotal = formatGroupSubtotal(
                 group.totalCents,
                 group.currency
               );
-              const isCollapsed = collapsedShops.has(group.key);
+              const isCollapsed = collapsedGroups.has(
+                `${groupMode}:${group.key}`
+              );
               return (
-                <details
-                  key={group.key}
-                  open={!isCollapsed}
-                  className="space-y-3"
+                <CollapsibleGroupSection
+                  key={`${groupMode}:${group.key}`}
+                  groupKey={group.key}
+                  groupMode={groupMode}
+                  label={group.label}
+                  itemCount={group.items.length}
+                  subtotal={subtotal}
+                  isCollapsed={isCollapsed}
+                  onToggle={toggleGroupCollapsed}
                 >
-                  <summary
-                    onClick={(e) => {
-                      e.preventDefault();
-                      toggleShopCollapsed(group.key);
-                    }}
-                    className="flex cursor-pointer list-none flex-wrap items-center gap-2 border-b border-border/80 pb-2 select-none [&::-webkit-details-marker]:hidden"
-                  >
-                    <ChevronDown
-                      aria-hidden="true"
-                      className={`h-4 w-4 shrink-0 text-muted transition-transform duration-150 ${
-                        isCollapsed ? "-rotate-90" : "rotate-0"
-                      }`}
-                    />
-                    <Store className="h-4 w-4 shrink-0 text-accent" />
-                    <span className="text-base font-bold text-fg">
-                      {group.label}
-                    </span>
-                    <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold text-muted">
-                      {group.items.length}{" "}
-                      {group.items.length === 1 ? "item" : "items"}
-                    </span>
-                    {subtotal && (
-                      <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-semibold text-accent">
-                        {subtotal}
-                      </span>
-                    )}
-                  </summary>
                   {viewMode === "list" ? (
                     <div className="space-y-2.5 pt-1">
                       {group.items.map((item) => renderItemRow(item))}
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 gap-5 pt-1 sm:grid-cols-2 lg:grid-cols-3">
+                    <div
+                      style={gridStyle}
+                      className={`${GRID_CONTAINER_CLASS} pt-1`}
+                    >
                       {group.items.map((item) => renderItemCard(item))}
                     </div>
                   )}
-                </details>
+                </CollapsibleGroupSection>
               );
             })}
           </div>
         ) : viewMode === "list" ? (
           <div className="space-y-2.5">
-            {filteredItems.map((item) => renderItemRow(item))}
+            {displayedItems.map((item) => renderItemRow(item))}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredItems.map((item) => renderItemCard(item))}
+          <div style={gridStyle} className={GRID_CONTAINER_CLASS}>
+            {displayedItems.map((item) => renderItemCard(item))}
           </div>
         )}
       </main>

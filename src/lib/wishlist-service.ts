@@ -1,4 +1,5 @@
 import { createId, createShareSlug, getDb, nowIso } from "@/lib/db";
+import { optString } from "@/lib/http";
 import type {
   AccentColor,
   ClaimStatus,
@@ -8,10 +9,12 @@ import type {
   ItemPriority,
   ListOption,
   OccasionType,
+  PriorityMode,
   PublicUser,
   QuickAddTarget,
   SerializedItem,
   SerializedListPayload,
+  SharedViewPreference,
   User,
   Visibility,
   Wishlist,
@@ -39,11 +42,13 @@ interface ListRow {
   share_slug: string;
   surprise_mode: number;
   allow_guest_claims: number;
+  priority_mode?: PriorityMode;
+  shared_view_preference?: SharedViewPreference;
   created_at: string;
   updated_at: string;
 }
 
-interface ItemRow {
+export interface ItemRow {
   id: string;
   list_id: string;
   title: string;
@@ -87,6 +92,12 @@ export function mapListRow(row: ListRow): Wishlist {
     shareSlug: row.share_slug,
     surpriseMode: Boolean(row.surprise_mode),
     allowGuestClaims: Boolean(row.allow_guest_claims),
+    priorityMode: row.priority_mode === "numerical" ? "numerical" : "tiers",
+    sharedViewPreference:
+      row.shared_view_preference === "priority" ||
+      row.shared_view_preference === "shop"
+        ? row.shared_view_preference
+        : "none",
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -109,6 +120,33 @@ export function mapItemRow(row: ItemRow): WishlistItem {
     sortOrder: row.sort_order,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+export function serializeItemForOwner(
+  itemRow: ItemRow,
+  viewer: User | null
+): SerializedItem {
+  const item = mapItemRow(itemRow);
+  const db = getDb();
+  const listRow = db
+    .prepare("SELECT surprise_mode FROM lists WHERE id = ?")
+    .get(itemRow.list_id) as { surprise_mode: number } | undefined;
+
+  if (!listRow || listRow.surprise_mode) {
+    return {
+      ...item,
+      claimSummary: null,
+    };
+  }
+
+  const itemClaims = db
+    .prepare("SELECT * FROM claims WHERE item_id = ? ORDER BY created_at ASC")
+    .all(itemRow.id) as ClaimRow[];
+
+  return {
+    ...item,
+    claimSummary: buildClaimSummary(item.quantity, itemClaims, viewer, null),
   };
 }
 
@@ -258,14 +296,23 @@ function attachPreviewData(rows: Array<ListRow & {
 
 export function getOwnedListOptions(userId: string): ListOption[] {
   const db = getDb();
-  return db
+  const rows = db
     .prepare(
-      `SELECT id, title
+      `SELECT id, title, priority_mode
        FROM lists
        WHERE owner_id = ?
        ORDER BY COALESCE(last_active_at, updated_at) DESC, updated_at DESC`
     )
-    .all(userId) as ListOption[];
+    .all(userId) as Array<{
+    id: string;
+    title: string;
+    priority_mode: string | null;
+  }>;
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    priorityMode: row.priority_mode === "numerical" ? "numerical" : "tiers",
+  }));
 }
 
 export function resolveQuickAddTargetFromOptions(
@@ -581,8 +628,10 @@ export function createClaimAtomic(options: {
   }
   const db = getDb();
   const cleanQty = Math.floor(options.quantity);
-  const cleanName = options.claimerName.trim().slice(0, 60) || "A gift giver";
-  const cleanNote = options.note.trim().slice(0, 300);
+  const cleanName =
+    (optString(options.claimerName) || "").trim().slice(0, 60) ||
+    "A gift giver";
+  const cleanNote = (optString(options.note) || "").trim().slice(0, 300);
 
   return db.transaction(() => {
     const itemRow = db
@@ -728,8 +777,9 @@ export function updateClaimAtomic(options: {
     }
 
     const nextStatus = options.status ?? claim.status;
+    const noteInput = optString(options.note);
     const nextNote =
-      options.note !== undefined ? options.note.trim().slice(0, 300) : claim.note;
+      noteInput !== undefined ? noteInput.trim().slice(0, 300) : claim.note;
 
     db.prepare(
       `UPDATE claims SET status = ?, quantity = ?, note = ?, updated_at = ? WHERE id = ?`
