@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { useModalDialogHost } from "@/components/ToastProvider";
 
 interface ModalDialogProps {
   open: boolean;
@@ -25,17 +26,27 @@ export function ModalDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const { registerModalDialog, unregisterModalDialog } = useModalDialogHost();
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
+    if (open) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+      registerModalDialog(dialog);
+      return () => {
+        unregisterModalDialog(dialog);
+      };
+    }
+
+    unregisterModalDialog(dialog);
+    if (dialog.open) {
       dialog.close();
     }
-  }, [open]);
+  }, [open, registerModalDialog, unregisterModalDialog]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -43,12 +54,20 @@ export function ModalDialog({
 
     const handleClose = () => {
       dialog.returnValue = "";
+      unregisterModalDialog(dialog);
       onCloseRef.current();
     };
 
     // Fallback click-outside dismiss for browsers without closedby="any" (e.g., Safari)
     let pressedOutside = false;
     const isOutside = (e: PointerEvent) => {
+      if (
+        e.target instanceof Node &&
+        e.target !== dialog &&
+        dialog.contains(e.target)
+      ) {
+        return false;
+      }
       const r = dialog.getBoundingClientRect();
       return (
         e.clientX < r.left ||
@@ -82,7 +101,7 @@ export function ModalDialog({
         dialog.removeEventListener("pointerup", handlePointerUp);
       }
     };
-  }, []);
+  }, [unregisterModalDialog]);
 
   return (
     <dialog

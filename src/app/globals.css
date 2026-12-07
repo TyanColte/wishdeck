@@ -307,6 +307,48 @@ dialog[open] {
   flex-direction: column;
 }
 
+/* Top-layer toast stack (renders above open <dialog> & ::backdrop) */
+.toast-popover {
+  position: fixed;
+  inset: auto 1rem 1rem 1rem;
+  z-index: 9999;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  color: inherit;
+  pointer-events: none;
+}
+
+.toast-popover:popover-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+@supports not selector(:popover-open) {
+  .toast-popover[data-has-toasts="true"] {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.5rem;
+  }
+
+  .toast-popover:not([data-has-toasts="true"]) {
+    display: none;
+  }
+}
+
+@media (min-width: 640px) {
+  .toast-popover {
+    left: auto;
+  }
+}
+
 .drag-handle {
   cursor: grab;
   touch-action: none;
